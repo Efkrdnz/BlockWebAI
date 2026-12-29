@@ -121,10 +121,11 @@ window.__desk = api;
 let quiet;
 /** Full speed while somebody turns or changes the model, a trickle otherwise. */
 function busy() {
-	settings.fps_limit.value = 60;
+	// Blockbench's own limit. A lower one would stutter on a fast screen.
+	settings.fps_limit.value = 144;
 	clearTimeout(quiet);
 	quiet = setTimeout(() => {
-		if (Timeline.playing || TextureAnimator.isPlaying) return busy();
+		if (Timeline.playing || TextureAnimator.isPlaying || (Animator.open && AnimationController.selected)) return busy();
 		settings.fps_limit.value = 1;
 	}, 1500);
 }
@@ -171,6 +172,8 @@ async function start() {
 		if (key !== last) tell('selection', picked);
 		last = key;
 	};
+	// Also when nobody has touched anything: the key for playing, or a script.
+	Blockbench.on('timeline_play', busy);
 	Blockbench.on('update_selection', look);
 	for (const event of ['select_project', 'close_project']) Blockbench.on(event, () => setTimeout(() => (look(), busy(), tell('project', api.facts())), 0));
 	busy();

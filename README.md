@@ -1,53 +1,55 @@
 # BlockWebAI
 
-Blockbench, referansların ve yapay zekâ oturumların aynı sayfada. Tek küçük bir Rust programı bilgisayarında çalışır, arayüz tarayıcıda açılır. Electron yok, Node yok.
+Blockbench, your references and your AI sessions on one page. A single small Rust program runs on your computer, and the interface opens in the browser. No Electron, no Node.
 
-![İki yapay zekânın sonuçları yan yana](docs/karsilastir.png)
+![The results of two AIs side by side](docs/karsilastir.png)
 
-## Ne yapıyor
+## What it does
 
-- **Referans masası:** resim, sprite ya da 3D dosya bırak, önemli yeri kutuyla işaretle, yanına not yaz. Yapay zekâ işaretleri ve notları görür.
-- **Paralel oturumlar:** en fazla üç yapay zekâ, her biri kendi Blockbench'inde. Birbirinin modeline dokunamazlar.
-- **Onay ve geçmiş:** şekil, doku ve animasyonu sırayla onaylarsın. Her sürüm saklanır, geri dönebilirsin.
-- **Karşılaştırma:** sonuçlar yan yana ve birlikte döner, birini seçersin.
-- **Telefon ve tablet:** aynı Wi-Fi'da kodla eşleşir. Modeli çevirir, onay verir, yapay zekâya yazar, istersen Blockbench'i orada açarsın.
+- **Reference desk:** drop in a picture, a sprite or a 3D file, mark the important part with a box and write a note next to it. The AI sees your marks and notes.
+- **Parallel sessions:** up to three AIs, each in its own Blockbench. They can't touch each other's models.
+- **Approval and history:** you approve the shape, the texture and the animation in turn. Every version is kept, and you can go back to it.
+- **Compare:** the results turn together, side by side, and you pick one.
+- **Phone and tablet:** they pair with a code on the same Wi-Fi. You can turn the model, approve, write to the AI, and even open Blockbench there.
 
-## Başlatma
+## Start
 
-Programı aç. Edge ya da Chrome varsa uygulama penceresinde, yoksa tarayıcında açılır. Masaların `Belgeler/BlockWebAI` klasöründe durur.
+Open the program. It opens in an app window if you have Edge or Chrome, and in your browser otherwise. Your desks are kept in the `BlockWebAI` folder inside your Documents folder.
 
-Yapay zekâ olarak bilgisayarında kurulu Claude Code ya da Codex kullanılır. Kendi hesabınla, kendi penceresindeki gibi açılır. Bu program giriş bilgilerini görmez ve saklamaz.
+The AI is the Claude Code or Codex installed on your computer. It runs with your own account, as it does in its own window. This program never sees or stores your sign-in details.
 
-Pencere kapandıktan iki dakika sonra program da kapanır. Yapay zekâ çalışıyorsa ya da ev ağı açıksa açık kalır.
+The program closes two minutes after you close its window. It stays open while an AI is working or while home network access is on.
 
-| Seçenek | Ne yapar |
+| Option | What it does |
 |---|---|
-| `--tab` | Uygulama penceresi yerine tarayıcı sekmesi açar |
-| `--silent` | Pencere açmaz, adresi yazar |
-| `--port 48620` | Başka kapı numarası |
-| `BLOCKWEBAI_HOME` | Dosyalar için başka klasör |
+| `--tab` | Opens a browser tab instead of an app window |
+| `--silent` | Opens no window and prints the address |
+| `--port 48620` | Uses another port |
+| `BLOCKWEBAI_HOME` | Environment variable: another folder for the files |
 
-## Telefon bağlama
+The interface itself is in Turkish for now.
 
-![Telefonda eşleştirme, masa, oturum ve karşılaştırma](docs/telefon.png)
+## Connect a phone
 
-Sağ üstte **Telefon bağla**, sonra ağ iznini aç ve kare kodu okut. İzin kapalıyken program yalnızca bu bilgisayara cevap verir. Açıkken de yalnızca ev ağından, kodla eşleşen cihazlar girer. Windows ilk seferde güvenlik duvarı izni sorabilir, yalnızca özel ağlara izin ver.
+![Pairing, desk, session and compare on a phone](docs/telefon.png)
 
-Ev ağındaki bağlantı şifreli değildir (http). Güvenmediğin ortak bir ağda açma.
+Press **Telefon bağla** (Connect a phone) at the top right, turn on network access and scan the QR code. While access is off, the program answers only this computer. While it is on, only devices on your home network that paired with the code get in. Windows may ask for firewall permission the first time. Allow private networks only.
 
-Eşleşen cihaz terminale yazamaz. Bu izni cihaz listesinden ayrıca verirsin, çünkü terminal bilgisayarda komut çalıştırabilir.
+The connection on your home network is not encrypted (http). Don't turn it on in a shared network you don't trust.
 
-## Geliştirme
+A paired device can't type in the terminal. You give that permission separately in the device list, because the terminal can run commands on your computer.
 
-Rust ve Node 22 gerekir. Node yalnızca derlerken kullanılır.
+## Development
+
+You need Rust and Node 22. Node is used only for building.
 
 ```sh
 npm ci
-npm run build            # dist/: Blockbench, motor ve arayüz
-cargo build --release    # target/release/blockwebai, tek dosya
+npm run build            # dist/: Blockbench, the engine and the interface
+cargo build --release    # target/release/blockwebai, a single file
 cargo test && npm test
 ```
 
-`npm run build -- --ui` yalnızca arayüzü, `-- --frame` Blockbench'in kendisi dışındaki her şeyi yeniler. Hangi Blockbench ve hangi Blockbench-MCP sürümünün kullanıldığı `sources.json` içinde yazar, yenilemek için oradaki commit değiştirilir.
+`npm run build -- --ui` rebuilds only the interface, and `-- --frame` rebuilds everything except Blockbench itself. `sources.json` says which versions of Blockbench and Blockbench-MCP are used. To update one, change its commit there.
 
-Nasıl kurulduğu ve neden böyle olduğu: [docs/YAPI.md](docs/YAPI.md)
+How it is built and why (in Turkish): [docs/YAPI.md](docs/YAPI.md)

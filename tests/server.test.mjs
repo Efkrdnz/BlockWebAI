@@ -75,6 +75,8 @@ class FakeBlockbench {
 		if (act === 'compile') return this.cubes ? { facts: this.facts(), content: JSON.stringify({ meta: { creation_time: Date.now() }, cubes: this.cubes }) } : null;
 		if (act === 'load') this.cubes = JSON.parse(args[0].content).cubes;
 		if (act === 'load' || act === 'facts') return this.facts();
+		if (act === 'film') return { total: 1, pictures: [PIXEL] };
+		if (act === 'play') this.socket.send(JSON.stringify({ event: 'playing', data: args[0] }));
 		return act === 'render' ? args[0].yaws.map(() => PIXEL) : null;
 	}
 	#call(call) {
@@ -219,6 +221,25 @@ test('a desk opens with two places, each with its own Blockbench and terminal', 
 	assert.ok(a.start.roots.every((path) => !path.includes('\\')));
 	[doorA, doorB] = await Promise.all([doorOf('A'), doorOf('B')]);
 	assert.notEqual(doorA.BLOCKWEBAI_KEY, doorB.BLOCKWEBAI_KEY);
+});
+
+test('every AI finds the modelling skill in its own folder', async () => {
+	const { desk } = await me.call('state');
+	for (const slot of ['A', 'B']) for (const name of ['CLAUDE.md', 'AGENTS.md']) {
+		const text = readFileSync(join(home, 'masalar', desk.id, `oturum-${slot}`, name), 'utf8');
+		assert.match(text, /# Modelling desk[^]*desk_submit[^]*# How to model[^]*bb_guide[^]*bb_paint/, `${slot} ${name}`);
+		assert.doesNotMatch(text, /\.blockbench-mcp/);
+	}
+});
+
+test('a clip plays in the window that has Blockbench, or as pictures', async () => {
+	await me.call('play', 'A', 'klip');
+	await me.until((state) => state.desk.sessions[0].live.playing === 'klip', 'it moves');
+	await me.call('play', 'A', null);
+	await me.until((state) => state.desk.sessions[0].live.playing === null, 'it rests');
+	assert.equal((await me.call('film', 'A', { uuid: 'klip', size: 99999, fps: 500, count: 500, yaw: 10 })).pictures.length, 1);
+	const [, [asked]] = a.acts.findLast(([act]) => act === 'film');
+	assert.deepEqual([asked.uuid, asked.size, asked.fps, asked.count, asked.from], ['klip', 720, 20, 12, 0]);
 });
 
 test('the terminal takes letters and messages', { skip: RUN.length > 0 }, async () => {

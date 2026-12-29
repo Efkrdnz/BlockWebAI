@@ -234,6 +234,14 @@ impl App {
                 let kind = args[1]["type"].as_str().filter(|kind| ["image/webp", "image/jpeg", "image/png"].contains(kind)).unwrap_or("image/png");
                 return self.at(slot)?.act("render", json!([{ "yaws": yaws, "pitch": args[1]["pitch"].as_f64().unwrap_or(20.0), "size": size, "type": kind }])).await;
             }
+            "film" => {
+                let film = &args[1];
+                let size = film["size"].as_u64().unwrap_or(420).clamp(64, 720);
+                let kind = film["type"].as_str().filter(|kind| ["image/webp", "image/jpeg", "image/png"].contains(kind)).unwrap_or("image/webp");
+                return self.at(slot)?.act("film", json!([{ "uuid": film["uuid"].as_str(), "yaw": film["yaw"].as_f64().unwrap_or(35.0), "pitch": film["pitch"].as_f64().unwrap_or(20.0), "size": size, "type": kind,
+                    "fps": film["fps"].as_u64().unwrap_or(12).clamp(4, 20), "from": film["from"].as_u64().unwrap_or(0).min(200), "count": film["count"].as_u64().unwrap_or(8).clamp(1, 12) }])).await;
+            }
+            "play" => return self.at(slot)?.act("play", json!([args[1].as_str()])).await,
             "openFolder" => {
                 let folder = match args[0].as_str() {
                     Some(slot) => self.at(slot)?.folder.clone(),

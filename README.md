@@ -7,8 +7,9 @@ Blockbench, your references and your AI sessions on one page. A single small Rus
 ## What it does
 
 - **Reference desk:** drop in a picture, a sprite or a 3D file, mark the important part with a box and write a note next to it. The AI sees your marks and notes.
-- **Parallel sessions:** up to three AIs, each in its own Blockbench. They can't touch each other's models.
+- **Parallel sessions:** up to three AIs, each in its own Blockbench. They can't touch each other's models. Each gets the modelling guide of Blockbench-MCP in its own folder, and your own settings stay as they are.
 - **Approval and history:** you approve the shape, the texture and the animation in turn. Every version is kept, and you can go back to it.
+- **Motion:** press **Oynat** (Play) to see a clip or an animated texture at any time, also on the phone and side by side. An animation handed in for approval starts by itself.
 - **Compare:** the results turn together, side by side, and you pick one.
 - **Phone and tablet:** they pair with a code on the same Wi-Fi. You can turn the model, approve, write to the AI, and even open Blockbench there.
 

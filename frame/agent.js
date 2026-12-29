@@ -1,4 +1,7 @@
 // The desk's hand inside Blockbench: opens and saves the model, takes pictures, passes the AI's calls to the engine.
+import { corners, distance, dressUp } from './look.js';
+import { advance, film, isPlaying, motions, onPlaying, play, still, stop } from './motion.js';
+
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(test, what, ms = 90000) {
 	const end = Date.now() + ms;
@@ -21,11 +24,37 @@ function selection() {
 	return [...groups, ...cubes];
 }
 
+/** A camera around the model that has all the points in view from every side, so that a turning model keeps its size. */
+function camera(points, pitch, size, type) {
+	const view = Screencam.NoAAPreview ?? MediaPreview;
+	const lean = (pitch * Math.PI) / 180;
+	const towards = (yaw) => new THREE.Vector3(Math.sin(yaw) * Math.cos(lean), Math.sin(lean), -Math.cos(yaw) * Math.cos(lean));
+	const centre = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
+	view.resize(size, size);
+	view.setProjectionMode(false);
+	view.setFOV(30);
+	const half = Math.tan((15 * Math.PI) / 180) * 0.94;
+	let far = 12;
+	for (let i = 0; i < 16; i++) far = Math.max(far, distance(points, centre, towards((i * Math.PI) / 8), half, half));
+	return (yaw) => {
+		view.controls.target.copy(centre);
+		view.camera.position.copy(centre).addScaledVector(towards((yaw * Math.PI) / 180), far);
+		view.camera.lookAt(centre);
+		view.camera.updateMatrixWorld();
+		let url;
+		Canvas.withoutGizmos(() => {
+			view.render();
+			url = view.canvas.toDataURL(type, 0.85);
+		});
+		return url;
+	};
+}
+
 const api = {
 	facts() {
 		if (!project()) return null;
 		const state = window.__bbmcp?.journal.current();
-		return { uuid: Project.uuid, name: Project.name, format: Format.id, rev: state?.rev ?? 0, cubes: Cube.all.length, bones: Group.all.length, textures: Texture.all.length, animations: Animation.all?.length ?? Blockbench.Animation?.all?.length ?? 0, stage: Project.bbmcp?.stage };
+		return { uuid: Project.uuid, name: Project.name, format: Format.id, rev: state?.rev ?? 0, cubes: Cube.all.length, bones: Group.all.length, textures: Texture.all.length, animations: Animation.all?.length ?? Blockbench.Animation?.all?.length ?? 0, stage: Project.bbmcp?.stage, ...motions() };
 	},
 	/** Only the model, or Blockbench with its side panels. */
 	clean(on) {
@@ -44,14 +73,13 @@ const api = {
 	frame() {
 		const view = Preview.selected;
 		if (!project() || !view || view.isOrtho) return;
-		const box = Canvas.getModelBoundingBox();
-		if (box.isEmpty()) return;
-		const centre = box.getCenter(new THREE.Vector3());
-		const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 8);
+		const points = still(() => corners());
+		if (!points.length) return;
+		const centre = new THREE.Box3().setFromPoints(points).getCenter(new THREE.Vector3());
 		const away = view.camera.position.clone().sub(view.controls.target).normalize();
-		const half = Math.min(view.camera.fov, view.camera.fov * view.camera.aspect) / 2;
+		const tall = Math.tan((view.camera.fov * Math.PI) / 360) * 0.88;
 		view.controls.target.copy(centre);
-		view.camera.position.copy(centre).addScaledVector(away, (radius / Math.sin((half * Math.PI) / 180)) * 0.95);
+		view.camera.position.copy(centre).addScaledVector(away, Math.max(distance(points, centre, away, tall * view.camera.aspect, tall), 24));
 		view.controls.update();
 		busy();
 	},
@@ -83,34 +111,23 @@ const api = {
 		if (project()) Project.saved = true;
 	},
 	/** Pictures from chosen angles without touching the user's camera. yaw 0 looks at the front (north). */
-	render({ yaws, pitch = 20, size = 512, type = 'image/png' }) {
-		if (!project()) return [];
-		const view = Screencam.NoAAPreview ?? MediaPreview;
-		const box = Canvas.getModelBoundingBox();
-		if (box.isEmpty()) return [];
-		const centre = box.getCenter(new THREE.Vector3());
-		// Fits from every side, so that a turning model keeps its size.
-		const extent = box.getSize(new THREE.Vector3());
-		const wide = Math.max(Math.hypot(extent.x, extent.z) / 2, 4);
-		const lean = (pitch * Math.PI) / 180;
-		const tall = Math.max(extent.y / 2, 4) * Math.cos(lean) + wide * Math.abs(Math.sin(lean));
-		view.resize(size, size);
-		view.setProjectionMode(false);
-		view.setFOV(30);
-		const distance = (Math.max(wide, tall) / Math.tan((15 * Math.PI) / 180)) * 0.9 + wide * 0.5;
-		return yaws.map((yaw) => {
-			const a = (yaw * Math.PI) / 180;
-			view.controls.target.copy(centre);
-			view.camera.position.set(centre.x + Math.sin(a) * Math.cos(lean) * distance, centre.y + Math.sin(lean) * distance, centre.z - Math.cos(a) * Math.cos(lean) * distance);
-			view.camera.lookAt(centre);
-			view.camera.updateMatrixWorld();
-			let url;
-			Canvas.withoutGizmos(() => {
-				view.render();
-				url = view.canvas.toDataURL(type, 0.85);
-			});
-			return url;
-		});
+	render: ({ yaws, pitch = 20, size = 512, type = 'image/png' }) => still(() => {
+		const points = project() ? corners() : [];
+		if (!points.length) return [];
+		const shoot = camera(points, pitch, size, type);
+		return yaws.map(shoot);
+	}),
+	/** A piece of a clip as pictures, for devices that only see pictures. */
+	film({ uuid, yaw, pitch = 20, size = 420, type = 'image/webp', fps = 12, from = 0, count = 8 }) {
+		if (!project()) return { total: 0, pictures: [] };
+		let shoot;
+		return film({ uuid, fps, from, count }, (reached) => (shoot ??= camera(reached, pitch, size, type))(yaw));
+	},
+	/** A clip by its uuid, '' for the textures alone, null to stop. */
+	play(uuid) {
+		if (uuid === null || !project()) return stop();
+		play(uuid || null);
+		busy();
 	},
 	speed: () => ({ fps: Prop.fps, limit: settings.fps_limit.value }),
 };
@@ -125,7 +142,7 @@ function busy() {
 	settings.fps_limit.value = 144;
 	clearTimeout(quiet);
 	quiet = setTimeout(() => {
-		if (Timeline.playing || TextureAnimator.isPlaying || (Animator.open && AnimationController.selected)) return busy();
+		if (isPlaying() || Timeline.playing || TextureAnimator.isPlaying || (Animator.open && AnimationController.selected)) return busy();
 		settings.fps_limit.value = 1;
 	}, 1500);
 }
@@ -163,8 +180,14 @@ async function start() {
 	});
 	await until(() => typeof BBPlugin === 'function' && typeof MediaPreview === 'object' && MediaPreview && Blockbench.setup_successful, 'arayüz');
 	await plugins();
+	dressUp();
 	for (const event of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(event, busy, { capture: true, passive: true });
 	__bbmcp.journal.onEntry(({ rev, actor, label }) => (busy(), tell('change', { rev, actor, label })));
+	onPlaying((what) => tell('playing', what));
+	Blockbench.on('render_frame', advance);
+	// Whoever takes hold of a part wants it at its place. The AI's own steps do not stop a clip.
+	Blockbench.on('init_edit', () => calls.size || stop());
+	for (const event of ['select_project', 'close_project', 'select_mode']) Blockbench.on(event, stop);
 	let last = '';
 	const look = () => {
 		const picked = selection();

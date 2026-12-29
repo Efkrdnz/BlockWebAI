@@ -1,5 +1,6 @@
 // What one session shows of its model: Blockbench itself, when it runs in this window, or a live picture of it.
 import { ask, h, narrow, quietly, show } from './dom.js';
+import { Film, player } from './film.js';
 import { line } from './net.js';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -24,7 +25,13 @@ export class View {
 		this.word = h('p.word');
 		this.picture = h('img.mirror', { alt: `Oturum ${slot}, canlı görüntü`, draggable: false });
 		this.corner = h('.corner');
-		this.node = h('.hole', this.picture, this.word, this.corner);
+		this.motion = h('.motion');
+		this.film = new Film(slot, (url) => {
+			if (!this.mirrored) return;
+			this.picture.src = url;
+			this.picture.hidden = false;
+		});
+		this.node = h('.hole', this.picture, this.word, this.motion, this.corner);
 		addEventListener('message', (e) => this.#heard(e));
 		document.addEventListener('visibilitychange', () => this.look());
 		new ResizeObserver(() => {
@@ -64,7 +71,37 @@ export class View {
 		this.frame = null;
 		this.framed = false;
 	}
+	/** Moves the model: in Blockbench itself when it runs here, else as pictures. null stops it. */
+	async play(uuid) {
+		if (uuid) this.clip = uuid;
+		if (this.frame) return line.call('play', this.slot, uuid);
+		this.film.stop();
+		this.filming = uuid;
+		this.drawn = null;
+		this.waits = uuid !== null;
+		this.changed();
+		if (uuid === null) return;
+		try {
+			if (await this.film.start({ uuid: uuid || null, yaw: Math.round(this.yaw), pitch: Math.round(this.pitch), size: this.#edge(600) })) this.waits = false;
+			else if (this.film.turn) this.filming = null;
+		} catch (error) {
+			this.film.stop();
+			this.filming = null;
+			throw error;
+		} finally {
+			if (this.filming === null) this.waits = false;
+			this.changed();
+		}
+	}
+	/** The user is to judge how it moves, so it moves. Once, and where they asked for no movement not at all. */
+	#present() {
+		const { waiting, live: { facts, blockbench } } = this.session;
+		if (waiting?.stage !== 'animation' || waiting.at === this.presented || !this.visible || blockbench !== 'ready' || !(facts?.clips?.length || facts?.flicker) || !(this.mirrored || this.mine)) return;
+		this.presented = waiting.at;
+		if (!matchMedia('(prefers-reduced-motion: reduce)').matches) quietly(this.play(facts.clips[0]?.uuid ?? ''));
+	}
 	dispose() {
+		this.film.stop();
 		this.#drop();
 		this.gone = true;
 	}
@@ -92,7 +129,7 @@ export class View {
 	render(session, { local, visible }) {
 		this.session = session;
 		this.visible = visible;
-		const { live, history } = session;
+		const { live, history, stage } = session;
 		const { host, blockbench, facts } = live;
 		// Taken over by another device and free again: back to the computer it came from.
 		clearTimeout(this.back);
@@ -124,6 +161,22 @@ export class View {
 			return old ? null : 'Blockbench hiçbir yerde açık değil.';
 		});
 		this.word.hidden = !this.word.childNodes.length;
+		// A film shows the model as it was. When that changes, the pictures start anew.
+		const version = JSON.stringify([facts?.uuid, facts?.rev, stage]);
+		if (this.filming != null && (!mirrored || !visible || version !== this.filmed)) {
+			const again = mirrored && visible ? this.filming : null;
+			this.film.stop();
+			this.filming = null;
+			this.waits = false;
+			this.drawn = null;
+			if (again !== null) setTimeout(() => this.mirrored && quietly(this.play(again)), 1500);
+		}
+		this.filmed = version;
+		const playing = here ? live.playing : this.filming;
+		show(this.motion, [here || mirrored, ready, facts?.clips, facts?.flicker, playing, this.waits, this.clip], () => (ready && facts && (here || mirrored)
+			? player(facts, { playing: playing === true ? '' : playing, chosen: this.clip, busy: this.waits }, (uuid) => quietly(this.play(uuid)))
+			: null));
+		this.#present();
 		show(this.corner, [here, local, problem, host?.name, line.pages.has(host?.page), ready], () => {
 			if (here) return local ? null : h('button.small', { onclick: () => this.giveBack() }, "Blockbench'i bırak");
 			const elsewhere = host && !line.pages.has(host.page) ? host.name : null;
@@ -137,11 +190,17 @@ export class View {
 
 	// ---- the picture
 
+	get #films() {
+		return this.filming != null && !this.waits;
+	}
+	#edge(most) {
+		const edge = Math.min(this.node.clientWidth, this.node.clientHeight) * Math.min(devicePixelRatio, 3);
+		return Math.min(most, Math.max(240, Math.round(edge / 60) * 60));
+	}
 	/** Asks for a new picture if this one is out of date. Never two at a time. */
 	look() {
-		if (!this.mirrored || !this.visible || document.hidden || !this.node.clientWidth) return;
-		const edge = Math.min(this.node.clientWidth, this.node.clientHeight) * Math.min(devicePixelRatio, 3);
-		const size = this.turning ? 420 : Math.min(900, Math.max(240, Math.round(edge / 60) * 60));
+		if (!this.mirrored || !this.visible || document.hidden || !this.node.clientWidth || this.#films) return;
+		const size = this.turning ? 420 : this.#edge(900);
 		const { live, stage } = this.session;
 		const wanted = JSON.stringify([live.facts.uuid, live.facts.rev, stage, Math.round(this.yaw), Math.round(this.pitch), size]);
 		if (wanted === this.drawn || this.asking) return;
@@ -149,7 +208,7 @@ export class View {
 		// webp keeps the background see-through and is small. A browser without it sends png.
 		line.call('render', this.slot, { yaws: [Math.round(this.yaw)], pitch: Math.round(this.pitch), size, type: 'image/webp' }).then(([url] = []) => {
 			this.drawn = wanted;
-			if (url && this.mirrored) {
+			if (url && this.mirrored && !this.#films) {
 				this.picture.src = url;
 				this.picture.hidden = false;
 			}
@@ -161,13 +220,15 @@ export class View {
 	#turnable() {
 		let from;
 		this.node.addEventListener('pointerdown', (e) => {
-			if (!this.mirrored || e.button || e.target.closest('button')) return;
+			if (!this.mirrored || e.button || e.target.closest('button, select')) return;
 			from = { x: e.clientX, y: e.clientY, yaw: this.yaw, pitch: this.pitch };
 			this.node.setPointerCapture(e.pointerId);
 		});
 		this.node.addEventListener('pointermove', (e) => {
 			if (!from) return;
 			this.turning = true;
+			// Goes on from the new side once it is let go.
+			if (this.filming != null) (this.resume = this.filming), quietly(this.play(null));
 			this.yaw = (((from.yaw + (e.clientX - from.x) * 0.6) % 360) + 360) % 360;
 			this.pitch = clamp(from.pitch + (e.clientY - from.y) * 0.4, -10, 80);
 			this.look();
@@ -175,6 +236,8 @@ export class View {
 		for (const event of ['pointerup', 'pointercancel']) this.node.addEventListener(event, () => {
 			from = null;
 			this.turning = false;
+			if (this.resume != null) quietly(this.play(this.resume));
+			this.resume = null;
 			this.look();
 		});
 	}

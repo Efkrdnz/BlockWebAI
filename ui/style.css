@@ -158,6 +158,13 @@ button.tag:hover { background: #ffe08a; }
 .here .word { background: #21252b; }
 .corner { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 10px; align-items: center; font-size: 12px; }
 .corner button { background: #15181dd9; }
+.motion { display: flex; gap: 6px; align-items: center; }
+.motion select { font: inherit; font-size: 12px; padding: 4px 6px; max-width: 160px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); }
+.hole .motion { position: absolute; left: 8px; bottom: 8px; }
+/* Above the line at the bottom of Blockbench. */
+.hole.here .motion { bottom: calc(34px * var(--shrink, 1)); }
+.hole .motion > * { background: #15181dd9; }
+.hole .motion .on { background: var(--raised); }
 .corner button:hover { background: var(--raised); }
 .approval:not(:empty) { padding: 10px 12px; background: #3a3420; border-top: 2px solid var(--tape); display: grid; gap: 8px; }
 .asked-text { display: grid; }

@@ -1,5 +1,6 @@
 // Results side by side, turned together.
 import { ask, h, narrow, quietly } from './dom.js';
+import { Film, player } from './film.js';
 import { line } from './net.js';
 import { STAGES } from './place.js';
 
@@ -12,7 +13,8 @@ export class Compare {
 		this.pictures = {};
 		this.row = h('.compare-row');
 		this.slider = h('input', { type: 'range', min: 0, max: STEPS - 1, value: this.at, 'aria-label': 'Modelleri çevir', oninput: () => this.turn(Number(this.slider.value)) });
-		this.node = h('section.compare', this.row, h('.turner', h('span', 'Çevir'), this.slider));
+		this.node = h('section.compare', this.row, h('.turner', (this.motion = h('.motion')), h('span', 'Çevir'), this.slider));
+		this.films = {};
 		this.row.addEventListener('pointerdown', (e) => {
 			if (e.target.closest('button, a')) return;
 			this.drag = { x: e.clientX, at: this.at };
@@ -22,18 +24,46 @@ export class Compare {
 		for (const event of ['pointerup', 'pointercancel']) this.row.addEventListener(event, () => (this.drag = null));
 	}
 	turn(at) {
+		if (this.playing != null) this.play(null);
 		this.at = ((at % STEPS) + STEPS) % STEPS;
 		this.slider.value = this.at;
 		for (const [slot, image] of Object.entries(this.images ?? {})) if (this.pictures[slot]?.[this.at]) image.src = this.pictures[slot][this.at];
 	}
+	/** All models move at once, each with its own clip: the one of this name, else its first. */
+	play(name) {
+		for (const film of Object.values(this.films)) film.stop();
+		this.playing = name;
+		if (name !== null) this.name = name || this.name;
+		if (name === null) this.turn(this.at);
+		else {
+			const waits = this.live.filter(({ live: { facts } }) => facts.clips?.length || facts.flicker).map(({ slot, live: { facts } }) => {
+				this.films[slot] ??= new Film(slot, (url) => (this.images[slot].src = url));
+				const clip = facts.clips.find((clip) => clip.name === name) ?? facts.clips[0];
+				return this.films[slot].start({ uuid: clip?.uuid ?? null, yaw: (this.at * 360) / STEPS, pitch: 18, size: narrow() ? 420 : 600 });
+			});
+			this.busy = Promise.all(waits);
+			quietly(this.busy.finally(() => ((this.busy = null), this.#buttons())));
+		}
+		this.#buttons();
+	}
+	#buttons() {
+		const names = [...new Set((this.live ?? []).flatMap(({ live: { facts } }) => (facts.clips ?? []).map(({ name }) => name)))];
+		const parts = player({ clips: names.map((name) => ({ uuid: name, name })), flicker: this.live?.some(({ live }) => live.facts.flicker) }, { playing: this.playing ?? null, chosen: this.name, busy: this.busy }, (name) => this.play(name));
+		this.motion.replaceChildren(...(parts ?? []).filter(Boolean));
+	}
 	close() {
+		for (const film of Object.values(this.films)) film.stop();
+		this.playing = null;
 		this.wanted = null;
 	}
 	async open(desk) {
 		const turn = (this.wanted = {});
 		this.images = {};
 		this.pictures = {};
-		const live = desk.sessions.filter(({ live }) => live.blockbench === 'ready' && live.facts?.cubes);
+		for (const film of Object.values(this.films)) film.stop();
+		this.playing = null;
+		const live = (this.live = desk.sessions.filter(({ live }) => live.blockbench === 'ready' && live.facts?.cubes));
+		this.#buttons();
 		this.row.replaceChildren(...desk.sessions.map((session) => {
 			const { slot, live: { facts, blockbench }, history } = session;
 			const last = history.at(-1);
@@ -58,7 +88,7 @@ export class Compare {
 			const pictures = (this.pictures[slot] = []);
 			for (let i = 0; i < STEPS && this.wanted === turn; i += 6) {
 				pictures.push(...(await render(slot, yaws.slice(i, i + 6))));
-				if (this.wanted === turn) this.turn(this.at);
+				if (this.wanted === turn && this.playing == null) this.turn(this.at);
 			}
 		}));
 	}

@@ -48,6 +48,8 @@ struct Live {
     tool: Option<Value>,
     facts: Value,
     selection: Value,
+    /// The clip that moves in the window, true for textures alone.
+    playing: Value,
     paused: bool,
     problem: Option<String>,
     host: Option<HostName>,
@@ -102,7 +104,7 @@ impl Session {
         let history = History::open(folder.join("gecmis"))?;
         let session = Arc::new(Session {
             app: app.clone(), slot: slot.into(), folder, key: secret(), history: Mutex::new(history),
-            live: Mutex::new(Live { blockbench: "none", connected: false, ai: "off", tool: None, facts: Value::Null, selection: json!([]), paused: false, problem: None, host: None, calls: 0, user_edits: 0 }),
+            live: Mutex::new(Live { blockbench: "none", connected: false, ai: "off", tool: None, facts: Value::Null, selection: json!([]), playing: Value::Null, paused: false, problem: None, host: None, calls: 0, user_edits: 0 }),
             host: Mutex::new(None), terminal: Mutex::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
         });
         tokio::spawn(session.clone().keeper());
@@ -200,6 +202,7 @@ impl Session {
             live.connected = false;
             live.host = None;
             live.selection = json!([]);
+            live.playing = Value::Null;
         }
         self.changed();
     }
@@ -246,6 +249,7 @@ impl Session {
     pub async fn heard(self: &Arc<Self>, event: &str, data: Value) {
         match event {
             "selection" => self.live.lock().unwrap().selection = data,
+            "playing" => self.live.lock().unwrap().playing = data,
             "project" => {
                 let new = {
                     let mut live = self.live.lock().unwrap();
@@ -584,7 +588,9 @@ impl Session {
         if self.terminal.lock().unwrap().running() { return Ok(()) }
         self.work(|work| work.ai = kind.into())?;
         self.save_desk();
-        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), GUIDE).map_err(crate::util::say("Oturum klasörüne yazılamadı"))? }
+        // Claude Code reads the one, Codex the other. Only in this folder: the user's own settings and skills stay as they are.
+        let guide = format!("{GUIDE}\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or(""));
+        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), &guide).map_err(crate::util::say("Oturum klasörüne yazılamadı"))? }
         let command = ai::command(kind, &self.app, self)?;
         let session = self.clone();
         ai::start(self, command, size, move |code| {
@@ -631,7 +637,8 @@ You build a Minecraft model in the user's Blockbench, which they see beside this
 tools of the "blockbench" server. This folder is only for files that those tools read or write.
 
 1. desk_task, then desk_references. Judge the pictures yourself; the user's marks say what matters to them.
-2. Build the shape. Look at it from several sides, fix it, then desk_submit with stage shape and end your turn.
+2. Build the shape. The user judges it as clay (bb_look show clay), where only planes keep their see-through pixels. Look at
+   it from several sides, fix it, then desk_submit with stage shape and end your turn.
 3. Go on with texture and then animation only when the user has approved the stage before.
 4. The user may write to you at any time, change the model by hand, or go back to an earlier version. Tool answers tell you.
    What they changed is a decision: build on it.

@@ -62,6 +62,15 @@ async function blockbench() {
 	writeFileSync(join(out, 'index.html'), changed);
 }
 
+/** The engine's modelling skill, for the instructions of every AI at the desk. */
+function skill(source) {
+	const [, ...parts] = readFileSync(join(source, 'skills/blockbench-modeling/SKILL.md'), 'utf8').split(/^---$/m).slice(1);
+	// How to repair the installed version. Here there is none.
+	const text = parts.join('---').replace(/^# .*\n/m, '').replace(/^- No connection,.*\n/m, '').trim();
+	if (text.length < 1000 || text.includes('.blockbench-mcp')) throw new Error("The engine's skill looks different now.");
+	return text;
+}
+
 async function engine() {
 	const source = checkout('engine');
 	const { featurePlugin } = await import(pathToFileURL(join(source, 'scripts/build.mjs')).href);
@@ -110,8 +119,9 @@ async function engine() {
 		build({ ...shared, entryPoints: [join(source, 'packages/plugin/core/entry.ts')], outfile: join(out, 'blockbench_mcp.js'), platform: 'browser', format: 'iife', plugins: [places, ours, featurePlugin('plugin')] }),
 		build({ ...shared, entryPoints: [join(root, 'frame/tools.ts')], outfile: join(cache, 'tools.mjs'), platform: 'browser', format: 'esm', inject: [join(root, 'frame/shims/buffer.ts')], plugins: [places, browser, featurePlugin('server')] }),
 	]);
-	writeFileSync(join(dist, 'tools.json'), (await import(`${pathToFileURL(join(cache, 'tools.mjs')).href}?${Date.now()}`)).default);
-	for (const file of ['boot.js', 'agent.js']) cpSync(join(root, 'frame', file), join(out, file));
+	const tools = JSON.parse((await import(`${pathToFileURL(join(cache, 'tools.mjs')).href}?${Date.now()}`)).default);
+	writeFileSync(join(dist, 'tools.json'), JSON.stringify({ ...tools, skill: skill(source) }));
+	for (const file of ['boot.js', 'agent.js', 'look.js', 'motion.js']) cpSync(join(root, 'frame', file), join(out, file));
 	cpSync(download('geckolib'), join(out, 'geckolib.js'));
 }
 

@@ -12,7 +12,7 @@ telefon, tablet ──────────────► blockwebai (Rust) 
 ```
 
 - `src/`: program. `web.rs` kapılar ve denetim, `session.rs` oturum, `mcp.rs` yapay zekânın hattı, `ai.rs` terminal, `door.rs` motorun dosya kapısı, `devices.rs` kim girebilir, `store.rs` diskteki masa.
-- `frame/`: Blockbench sayfasının içine giren kısım. `boot.js` her oturuma ayrı ayar ve veri, `agent.js` masanın eli, `engine.ts` Blockbench-MCP motoru.
+- `frame/`: Blockbench sayfasının içine giren kısım. `boot.js` her oturuma ayrı ayar ve veri, `agent.js` masanın eli, `look.js` modelin görünüşü (kil ve parlama), `motion.js` hareketi gösteren kısım, `engine.ts` Blockbench-MCP motoru.
 - `ui/`: arayüz, çatı kullanmadan düz JavaScript.
 - `tools/build.mjs`: Blockbench'in web sürümünü ve motoru kaynaktan derler, `dist/` içine koyar. `build.rs` onu programa gömer.
 
@@ -23,6 +23,12 @@ telefon, tablet ──────────────► blockwebai (Rust) 
 **Blockbench'in web sürümü.** 5.2.4 kaynağından derlenir, içi değiştirilmez. Mağaza, haber ve sayaç istekleri sayfa kuralıyla kapalıdır. Bu yüzden Blockbench'in eklenti mağazası burada çalışmaz. GeckoLib 4.2.5 hazır gelir.
 
 **Motor taşınmadı, tarayıcıya alındı.** Blockbench-MCP'nin sunucusu aynen, Blockbench'in yanında bir worker'da çalışır. Node'dan istediği dört şey (dosya, yol, özet, sıkıştırma) `frame/shims` içinde. Bedeli: motor çalışsın diye bir sayfanın açık olması gerekir. Motor yeni bir Node parçası kullanmaya başlarsa derleme durur ve hangisi olduğunu söyler.
+
+**Kil görünümü kendi çizimimiz.** Tam karşıdan bakınca bir küp modelin bütün yüzleri aynı yöne bakar, Blockbench'in düz rengi tek bir griye döner. `look.js` önce derinliği ölçer, sonra girintileri koyulaştırıp basamaklara çizgi koyar. Düz parçalarda resmin saydam yerleri boş kalır, gövdelerde kalmaz: orada saydamlık yalnızca henüz sürülmemiş boyadır. Parlama maskesindeki pikseller oyundaki gibi tam ışıklı görünür, etrafa ışık saçmaz.
+
+**Hareket, animasyon ekranına geçmeden oynar.** Pozu Blockbench hesaplar, dışa aktarılan hareket neyse o görünür. Başka cihaza saniyede 12 resim olarak gider.
+
+**Modelleme rehberi oturum klasöründe.** Motorun `SKILL.md` dosyası derlenirken alınır, `CLAUDE.md` ve `AGENTS.md` içine yazılır. Kullanıcının kendi ayarlarına dokunulmaz.
 
 **Bir oturum, bir pencere.** Bir oturumun Blockbench'i aynı anda tek yerde yaşar. Başka cihaz istediğinde model kaydedilir ve oraya geçer. Diğerleri canlı görüntü görür, çevirmek de oradan istenir.
 

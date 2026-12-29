@@ -144,7 +144,7 @@ impl Desk {
         let id = format!("{}-{}", slug(name), short());
         let folder = home.join("desks").join(&id);
         fs::create_dir_all(folder.join("refs")).map_err(say(t("error.deskCreate")))?;
-        let mut desk = Desk { folder, data: DeskData { v: 1, id, name: name.into(), brief: String::new(), target: String::new(), in_order: true, created: now(), changed: 0, refs: vec![], chosen: String::new(), sessions: vec![Work::new("A"), Work::new("B")] } };
+        let mut desk = Desk { folder, data: DeskData { v: 1, id, name: name.into(), brief: String::new(), target: String::new(), in_order: true, created: now(), changed: 0, refs: vec![], chosen: String::new(), sessions: vec![Work::new("A")] } };
         desk.save()?;
         Ok(desk)
     }

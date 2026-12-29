@@ -17,7 +17,7 @@ class Workshop {
 		this.tab = 'mat';
 		this.lost = h('.lost', { role: 'status', hidden: true }, t('bar.lost'));
 		this.bar = h('header.bar');
-		this.mat = new Mat();
+		this.mat = new Mat(this);
 		this.floor = h('main.floor');
 		this.compare = new Compare(this);
 		this.desk = h('.desk', this.mat.node, this.floor, this.compare.node);
@@ -80,6 +80,17 @@ class Workshop {
 		if (mode !== this.mode) this.setMode(mode);
 		else this.render();
 	}
+	setDrawer(open) {
+		this.drawer = open;
+		this.render();
+	}
+	/** The AI is on its way: look at where it works, not at the task any more. */
+	arrive([first]) {
+		if (narrow()) return this.setTab(first);
+		this.drawer = false;
+		this.setMode('work');
+		if (this.focus) this.setFocus(first);
+	}
 	toSession(slot) {
 		if (narrow()) return this.setTab(slot);
 		this.setMode('work');
@@ -98,18 +109,19 @@ class Workshop {
 		const { local } = line.device;
 		const small = narrow();
 		app.classList.toggle('at-home', !desk);
-		const asked = desk?.sessions.filter((session) => session.waiting) ?? [];
+		const needs = (session) => !!this.places.get(session.slot)?.needs;
+		const asked = desk?.sessions.filter((session) => session.waiting || needs(session)) ?? [];
 		document.title = `${asked.length ? '● ' : ''}${desk?.name ? `${desk.name}, ` : ''}BlockWebAI`;
 		const drawer = this.drawer ?? (desk ? !desk.refs.length && !desk.brief : false);
 		app.classList.toggle('mat-open', drawer);
-		show(this.bar, [language(), desk?.name, desk?.id, this.mode, asked.map((s) => s.slot), desk?.sessions.length, local, network, small, drawer], () => [
+		show(this.bar, [language(), desk?.name, desk?.id, this.mode, asked.map((s) => [s.slot, needs(s)]), desk?.sessions.length, local, network, small, drawer], () => [
 			h('button.brand', { onclick: () => desk && quietly(ask('closeDesk')), title: t('bar.allDesks'), 'aria-label': t('bar.allDesks') }, desk && small ? '‹' : 'BlockWebAI'),
 			desk ? h('input.desk-name', { value: desk.name, 'aria-label': t('bar.deskName'), spellcheck: false, onchange: (e) => quietly(ask('updateDesk', { name: e.target.value.trim() || desk.name })) }) : null,
 			desk ? h('button.small.mat-toggle', { class: drawer ? 'on' : '', 'aria-expanded': String(drawer), onclick: () => ((this.drawer = !drawer), this.render()) }, t('bar.references')) : null,
 			desk && !small ? h('.switch', { role: 'tablist' }, [['work', t('bar.work')], ['compare', t('bar.compare')]].map(([mode, name]) => h('button', { role: 'tab', class: this.mode === mode ? 'on' : '', 'aria-selected': String(this.mode === mode), onclick: () => this.setMode(mode) }, name))) : null,
 			h('.bar-end',
-				small ? null : asked.map((s) => h('button.small.asked', { onclick: () => this.toSession(s.slot) }, t('bar.waits', { slot: s.slot }))),
-				desk && desk.sessions.length < 3 ? h('button.small', { onclick: () => quietly(this.#add()) }, t('bar.addSession')) : null,
+				small ? null : asked.map((s) => h('button.small.asked', { onclick: () => this.toSession(s.slot) }, t(needs(s) ? 'bar.asks' : 'bar.waits', { slot: s.slot }))),
+				desk && desk.sessions.length < 3 ? h('button.small', { onclick: () => quietly(this.add()) }, t('bar.addSession')) : null,
 				desk && local ? h('button.small.folder', { onclick: () => quietly(ask('openFolder')) }, t('bar.openFolder')) : null,
 				small || !desk ? null : languages(),
 				local ? h('button.small', { class: network?.on ? 'net-on' : '', onclick: () => openDevices(this.state.network) }, !network?.on ? t('bar.phone') : network.devices ? t('bar.networkDevices', { n: network.devices }) : t('bar.network')) : null),
@@ -149,9 +161,9 @@ class Workshop {
 			place.node.classList.toggle('aside', !!alone && alone !== session.slot);
 			place.render(session, desk, programs, visible);
 		}
-		show(this.nav, [small, this.tab, desk.sessions.map((s) => [s.slot, !!s.waiting])], () => (small ? [
+		show(this.nav, [small, this.tab, desk.sessions.map((s) => [s.slot, !!s.waiting || needs(s)])], () => (small ? [
 			this.#navButton('mat', t('bar.desk')),
-			desk.sessions.map((s) => this.#navButton(s.slot, s.slot, `slot-${s.slot} ${s.waiting ? 'waiting' : ''}`)),
+			desk.sessions.map((s) => this.#navButton(s.slot, s.slot, `slot-${s.slot} ${s.waiting || needs(s) ? 'waiting' : ''}`)),
 			this.#navButton('compare', t('bar.compare')),
 		] : null));
 		if (opened) this.#claim();
@@ -160,7 +172,7 @@ class Workshop {
 		const session = tab.length === 1;
 		return h('button', { class: `${this.tab === tab ? 'on' : ''} ${more}`, 'aria-current': this.tab === tab ? 'page' : null, 'aria-label': session ? t(more.includes('waiting') ? 'bar.sessionWaits' : 'bar.session', { slot: tab }) : null, onclick: () => this.setTab(tab) }, session ? h('span.letter', name) : name);
 	}
-	async #add() {
+	async add() {
 		await ask('addSession');
 		this.#claim();
 	}

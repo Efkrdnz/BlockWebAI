@@ -1,6 +1,7 @@
 // The cutting mat: references lie on it, and the user marks the spots that matter.
 import { ask, h, quietly, show, toast, touch } from './dom.js';
 import { t } from './lang.js';
+import { Launch } from './launch.js';
 import { post } from './net.js';
 
 /** The engine's own names for what Minecraft can load. */
@@ -25,8 +26,9 @@ const load = (url) => new Promise((resolve, reject) => {
 const clamp = (value) => Math.max(0, Math.min(1, value));
 
 export class Mat {
-	constructor() {
+	constructor(workshop) {
 		this.open = null;
+		this.launch = new Launch(this, workshop);
 		this.files = h('input.away', { type: 'file', multiple: true, accept: 'image/*,.glb,.gltf,.obj,.fbx,.stl,.ply', tabIndex: -1, 'aria-hidden': 'true', onchange: () => (this.add([...this.files.files]), (this.files.value = '')) });
 		this.list = h('.refs');
 		this.stage = h('.stage');
@@ -36,15 +38,26 @@ export class Mat {
 			spellcheck: false,
 			oninput: () => {
 				clearTimeout(this.typing);
-				this.typing = setTimeout(() => quietly(ask('updateDesk', { brief: this.brief.value })), 500);
+				this.typing = setTimeout(() => quietly(this.settle()), 500);
+			},
+			onkeydown: (e) => {
+				if (e.key !== 'Enter' || !(e.metaKey || e.ctrlKey)) return;
+				e.preventDefault();
+				quietly(this.launch.go());
 			},
 		});
 		this.order = h('input', { type: 'checkbox', onchange: () => quietly(ask('updateDesk', { inOrder: this.order.checked })) });
 		this.target = h('select', { 'aria-label': t('mat.target'), onchange: () => quietly(ask('updateDesk', { target: this.target.value })) }, TARGETS.map(([value, name]) => h('option', { value }, name)));
 		this.node = h('section.mat', { 'aria-label': t('mat.name') },
 			h('.mat-body', this.stage, h('.beside', this.notes, this.list)), this.files,
-			h('.task', h('label', h('span.label', t('mat.task')), this.brief), this.target, h('label.check', this.order, t('mat.inOrder'))));
+			h('.task', h('label', h('span.label', t('mat.task')), this.brief), this.target, h('label.check', this.order, t('mat.inOrder')), this.launch.node));
 		this.#drops();
+	}
+	/** What was typed last is not on its way yet: it goes now. */
+	async settle() {
+		clearTimeout(this.typing);
+		this.typing = null;
+		if (this.desk && this.brief.value !== this.desk.brief) await ask('updateDesk', { brief: this.brief.value });
 	}
 
 	#drops() {
@@ -78,7 +91,8 @@ export class Mat {
 
 	render(desk) {
 		this.desk = desk;
-		if (document.activeElement !== this.brief && this.brief.value !== desk.brief) this.brief.value = desk.brief;
+		if (document.activeElement !== this.brief && !this.typing && this.brief.value !== desk.brief) this.brief.value = desk.brief;
+		this.launch.render();
 		this.order.checked = desk.inOrder;
 		this.target.value = desk.target ?? '';
 		const { refs } = desk;

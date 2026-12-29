@@ -1,5 +1,5 @@
 //! One place at the desk: a Blockbench, an AI, and what has passed between them and the user.
-use crate::{ai::{self, Size, Terminal}, app::App, frame::Frame, lang::{self, t}, store::{Desk, Entry, History, LogLine, Note, STAGES, Waiting, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
+use crate::{ai::{self, Size, Terminal}, app::App, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, LogLine, Note, STAGES, Waiting, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
@@ -66,6 +66,8 @@ pub struct Session {
     keeping: tokio::sync::Mutex<()>,
     unread: Mutex<Vec<String>>,
     closed: AtomicBool,
+    /// The task as the AI knows it.
+    told: Mutex<Option<String>>,
 }
 
 fn text(content: impl Into<String>, bad: bool) -> Value {
@@ -93,7 +95,7 @@ impl Session {
         let session = Arc::new(Session {
             app: app.clone(), slot: slot.into(), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", connected: false, ai: "off", tool: None, facts: Value::Null, selection: json!([]), playing: Value::Null, paused: false, problem: None, host: None, calls: 0, user_edits: 0 }),
-            host: Mutex::new(None), terminal: Mutex::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
+            host: Mutex::new(None), terminal: Mutex::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false), told: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
@@ -106,17 +108,18 @@ impl Session {
     fn work<T>(&self, run: impl FnOnce(&mut Work) -> T) -> Answer<T> {
         self.desk(|desk| run(desk.work(&self.slot)))
     }
-    pub fn state(&self, work: &Work) -> Value {
+    pub fn state(&self, desk: &DeskData, work: &Work) -> Value {
         let mut state = serde_json::to_value(work).unwrap();
         state["live"] = serde_json::to_value(&*self.live.lock().unwrap()).unwrap();
+        state["live"]["knows"] = (self.told.lock().unwrap().as_ref() == Some(&desk.brief)).into();
         state["history"] = serde_json::to_value(&self.history.lock().unwrap().entries).unwrap();
         state["folder"] = self.folder.to_string_lossy().into();
         state
     }
     pub fn changed(&self) {
         if self.closed.load(SeqCst) { return }
-        let Ok(work) = self.work(|work| work.clone()) else { return };
-        self.app.push("session", json!({ "slot": self.slot, "session": self.state(&work) }));
+        let Ok((desk, work)) = self.desk(|desk| (desk.data.clone(), desk.work(&self.slot).clone())) else { return };
+        self.app.push("session", json!({ "slot": self.slot, "session": self.state(&desk, &work) }));
     }
     /// For the user: what happened, newest last.
     fn log(&self, kind: &str, text: impl Into<String>) {
@@ -419,6 +422,7 @@ impl Session {
     fn task(&self) -> Answer {
         self.unread.lock().unwrap().clear();
         self.desk(|desk| {
+            *self.told.lock().unwrap() = Some(desk.data.brief.clone());
             let work = desk.work(&self.slot).clone();
             let data = &desk.data;
             let order: Vec<String> = STAGES.iter().map(|name| {
@@ -431,7 +435,8 @@ impl Session {
             }).collect();
             let list = |lines: Vec<String>| lines.into_iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n");
             let mut parts = vec![
-                format!("# Task, in the user's words\n{}", if data.brief.trim().is_empty() { "(empty: ask the user in the conversation what they want)" } else { &data.brief }),
+                format!("# Task, in the user's words\n{}", if data.brief.trim().is_empty() { if data.refs.is_empty() { "(empty: ask the user in the conversation what they want)" } else { "(no words. Make what the references show.)" } } else { &data.brief }),
+                format!("# Name of the desk\n{}", data.name),
                 format!("# Target\n{}", if data.target.is_empty() { "The user has not chosen one. If the task leaves it open, decide yourself and say so in the summary of your first hand-in.".into() } else { format!("{} (for bb_project), chosen by the user", data.target) }),
                 format!("# Stages\n{}{}\nIn the words of bb_brief: shape is brief to form, texture is uv to texture, animation is the rest up to final. Where a bb_ tool tells you to move on, this order still holds.", order.join("\n"), if data.in_order { "" } else { "\nThe user does not insist on the order: go through on your own and hand in the finished model as animation." }),
             ];
@@ -563,6 +568,13 @@ impl Session {
         });
         true
     }
+    /// The user has changed the task while the AI was at work.
+    pub fn tell_task(self: &Arc<Self>) -> Answer<()> {
+        let brief = self.desk(|desk| desk.data.brief.clone())?;
+        *self.told.lock().unwrap() = Some(brief);
+        self.message("I changed the task. Read it again with desk_task and go by the new text.", false)?;
+        Ok(())
+    }
     pub async fn pause(&self, on: bool) -> Answer<()> {
         self.live.lock().unwrap().paused = on;
         self.changed();
@@ -589,6 +601,7 @@ impl Session {
             drop(live);
             session.changed();
         })?;
+        *self.told.lock().unwrap() = self.desk(|desk| desk.data.brief.clone()).ok();
         self.live.lock().unwrap().ai = "on";
         self.changed();
         Ok(())

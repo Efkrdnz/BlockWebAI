@@ -29,6 +29,9 @@ say(sh(`codesign --verify --strict "${app}" && echo fine`) === 'fine', 'the sign
 mkdirSync(join(home, '.program'), { recursive: true });
 writeFileSync(join(home, '.program/settings.json'), JSON.stringify({ shell: [process.execPath, resolve('tests/mac-ai.cjs')] }));
 
+// A Chrome that has never run greets the person first, and the page waits behind that.
+for (const folder of ['Google/Chrome', 'Microsoft Edge']) { const place = join(homedir(), 'Library/Application Support', folder); mkdirSync(place, { recursive: true }); writeFileSync(join(place, 'First Run'), ''); }
+
 doubleClick();
 say(await until(() => existsSync(note)), 'a double click starts the program');
 say(null, 'running', programs().replaceAll('\n', ' | '));
@@ -40,6 +43,7 @@ let state = await me.call('state');
 say(state.programs.claude && state.programs.codex, 'Claude Code and Codex are found although Finder knows no PATH', JSON.stringify(state.programs));
 
 await me.call('createDesk', 'Mac');
+await me.call('addSession');
 await me.call('updateDesk', { brief: 'A small test sword', target: 'geckolib4.item' });
 const ready = (count) => until(async () => (state = await me.call('state')).desk.sessions.filter(({ live }) => live.blockbench === 'ready').length >= count && state, 90000);
 say(await ready(2), 'the window runs two Blockbenches', JSON.stringify(state.desk.sessions.map(({ live }) => [live.blockbench, live.problem])));

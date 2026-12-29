@@ -29,9 +29,11 @@ test('all languages have the same texts, with the same blanks', () => {
 test('every text that is used exists, and every text is used', () => {
 	const used = new Set();
 	const starts = new Set();
+	const families = new Set(Object.keys(languages.en).map((key) => key.split('.')[0]));
 	for (const { file, text } of code) {
-		const keys = [...text.matchAll(/\b(?:t|with|say)\(\s*(['"])([\w.]+)\1/g), ...text.matchAll(/()[`'"]@([\w.]+)(?=[`'"|])/g), ...text.matchAll(/[?:] (['"])((?:bar|home)\.\w+)\1/g)].map((match) => match[2]).filter((key) => key.includes('.'));
-		for (const key of keys) {
+		// 'go.start' as a word of its own, and '@past.back|3' as the program writes it down.
+		for (const [, key] of text.matchAll(/['"`]@?([a-z]+(?:\.\w+)+)(?=['"`|])/gi)) {
+			if (!families.has(key.split('.')[0]) || /\.(json|js|rs|cmd|exe)$/.test(key)) continue;
 			assert.ok(key in languages.en, `${file} uses ${key}, which is in no language`);
 			used.add(key);
 		}

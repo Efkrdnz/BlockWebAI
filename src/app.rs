@@ -12,6 +12,10 @@ struct Settings {
     network: bool,
     /// What a person reads. Empty: nobody has chosen yet.
     language: String,
+    /// The AI that was started last.
+    ai: String,
+    /// The model Claude Code starts with. "own": the one the user has set there.
+    model: Option<String>,
     /// What “Terminal” starts, program and arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
     shell: Option<Vec<String>>,
@@ -72,6 +76,12 @@ impl App {
         change(&mut settings);
         let _ = save(&self.program.join("settings.json"), serde_json::to_vec_pretty(&*settings).unwrap());
     }
+    pub fn model(&self) -> String {
+        self.settings.lock().unwrap().model.clone().unwrap_or_else(|| "opus".into())
+    }
+    fn prefer(&self, ai: &str) {
+        if ["claude", "codex"].contains(&ai) { self.change_settings(|settings| settings.ai = ai.into()) }
+    }
     pub fn wants_network(&self) -> bool {
         self.settings.lock().unwrap().network
     }
@@ -90,18 +100,24 @@ impl App {
             let sessions = self.sessions.lock().unwrap().clone();
             let desk = self.desk.lock().unwrap().as_ref().map(|desk| desk.data.clone());
             desk.map(|data| {
-                let states: Vec<Value> = data.sessions.iter().filter_map(|work: &Work| Some(sessions.get(&work.slot)?.state(work))).collect();
+                let states: Vec<Value> = data.sessions.iter().filter_map(|work: &Work| Some(sessions.get(&work.slot)?.state(&data, work))).collect();
                 let mut value = serde_json::to_value(&data).unwrap();
                 value["sessions"] = states.into();
                 value
             })
         };
+        let programs = ai::programs(self);
+        let mut favourite = self.settings.lock().unwrap().ai.clone();
+        if programs[&favourite] != true { favourite = if programs["claude"] == true || programs["codex"] != true { "claude" } else { "codex" }.into() }
         json!({
             "blockbench": { "version": env!("BLOCKBENCH") },
             "version": env!("CARGO_PKG_VERSION"),
             "language": lang::code(),
             "home": self.home.to_string_lossy(),
-            "programs": ai::programs(self),
+            "programs": programs,
+            "ai": favourite,
+            "model": self.model(),
+            "os": std::env::consts::OS,
             "desks": Desk::list(&self.home),
             "desk": desk,
             "network": {
@@ -210,7 +226,23 @@ impl App {
                 let kind: String = arg(args, 1)?;
                 if kind == "custom" && !device.types { return Err(t("error.terminalHere")) }
                 self.at(slot)?.start_ai(&kind, arg::<Size>(args, 2)?)?;
+                self.prefer(&kind);
             }
+            "useAi" => {
+                self.prefer(slot);
+                self.refresh();
+            }
+            "useModel" => {
+                let model = if ai::MODELS.contains(&slot) { slot } else { "own" };
+                self.change_settings(|settings| settings.model = Some(model.into()));
+                self.refresh();
+            }
+            // It may have been installed or updated a moment ago.
+            "lookForAi" => {
+                let _ = tokio::task::spawn_blocking(ai::ask_versions).await;
+                self.refresh();
+            }
+            "tellTask" => self.at(slot)?.tell_task()?,
             "stopAi" => self.at(slot)?.terminal.lock().unwrap().stop(),
             "terminalInput" => {
                 // Read anew each time: the permission can be taken back while the window is open.

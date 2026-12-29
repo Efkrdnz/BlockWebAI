@@ -4,7 +4,7 @@ use crate::{app::App, lang::{self, t}, session::Session, util::{Answer, save_pri
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, env, ffi::OsString, io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, LazyLock}};
+use std::{collections::{BTreeMap, HashSet}, env, ffi::OsString, io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, LazyLock, Mutex}};
 
 /// How much of a terminal is kept for a window that opens later.
 const KEPT: usize = 200_000;
@@ -64,8 +64,40 @@ pub static FOLDERS: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
     folders
 });
 
-/// Where a program of this name is installed.
+/// The versions of the installed AI programs, once somebody has asked them.
+static VERSIONS: Mutex<BTreeMap<PathBuf, [u32; 3]>> = Mutex::new(BTreeMap::new());
+const NAMES: [&str; 2] = ["claude", "codex"];
+/// The first Claude Code that knows the current models: code.claude.com/docs/en/model-config
+const CURRENT: [u32; 3] = [2, 1, 354];
+pub const MODELS: [&str; 4] = ["opus", "sonnet", "haiku", "fable"];
+
+fn version_in(text: &str) -> Option<[u32; 3]> {
+    text.split(|c: char| !c.is_ascii_digit() && c != '.').find_map(|word| {
+        let parts: Vec<u32> = word.split('.').map_while(|part| part.parse().ok()).collect();
+        parts.first_chunk().copied()
+    })
+}
+/// Asks every installed AI program for its version. Takes a moment.
+pub fn ask_versions() {
+    use std::process::{Command, Stdio};
+    let path = env::join_paths(FOLDERS.iter()).unwrap_or_default();
+    let found: BTreeMap<_, _> = NAMES.iter().flat_map(|name| all(name)).filter_map(|file| {
+        let mut command = Command::new(&file);
+        command.arg("--version").env("PATH", &path).stdin(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+        let version = version_in(&String::from_utf8_lossy(&command.output().ok()?.stdout))?;
+        Some((file, version))
+    }).collect();
+    *VERSIONS.lock().unwrap() = found;
+}
+/// Where a program of this name is installed. Of several, the newest: an old copy is easily left behind by another way
+/// of installing. Else the one that the user's own terminal would start.
 pub fn find(name: &str) -> Option<PathBuf> {
+    let versions = VERSIONS.lock().unwrap();
+    all(name).into_iter().rev().max_by_key(|file| versions.get(file).copied().unwrap_or_default())
+}
+fn all(name: &str) -> Vec<PathBuf> {
     let mut folders = FOLDERS.clone();
     let endings: &[&str] = if cfg!(windows) {
         folders.extend(env::var_os("APPDATA").map(|path| Path::new(&path).join("npm")));
@@ -73,10 +105,15 @@ pub fn find(name: &str) -> Option<PathBuf> {
     } else {
         &[""]
     };
-    folders.iter().flat_map(|folder| endings.iter().map(move |ending| folder.join(name).with_extension(ending))).find(|file| file.is_file())
+    folders.iter().flat_map(|folder| endings.iter().map(move |ending| folder.join(name).with_extension(ending))).filter(|file| file.is_file()).collect()
 }
 pub fn programs(app: &App) -> Value {
-    json!({ "claude": find("claude").is_some(), "codex": find("codex").is_some(), "custom": app.shell().join(" ") })
+    let version = |name| find(name).and_then(|file| VERSIONS.lock().unwrap().get(&file).copied());
+    let shown = |name| version(name).map(|[a, b, c]| format!("{a}.{b}.{c}"));
+    json!({
+        "claude": find("claude").is_some(), "codex": find("codex").is_some(), "custom": app.shell().join(" "),
+        "versions": { "claude": shown("claude"), "codex": shown("codex") }, "old": version("claude").is_some_and(|version| version < CURRENT),
+    })
 }
 /// TOML literal string: no escapes, which keeps Windows paths and cmd.exe out of trouble.
 fn toml(value: &str) -> String {
@@ -96,6 +133,9 @@ pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilde
             save_private(&file, &json!({ "mcpServers": { "blockbench": { "command": me, "args": ["mcp"], "env": env } } }).to_string()).map_err(say(t("error.connectionFile")))?;
             let mut command = CommandBuilder::new(program("claude")?);
             // Only our server: another Blockbench server the user has set up would talk to a different window.
+            // For this session alone. The user's own choice in Claude Code stays as it is.
+            let model = app.model();
+            if MODELS.contains(&model.as_str()) { command.args(["--model", &model]) }
             command.args(["--mcp-config", &file.to_string_lossy(), "--strict-mcp-config", "--allowedTools", "mcp__blockbench", "--", START]);
             command
         }
@@ -204,6 +244,12 @@ pub fn start(session: &Arc<Session>, command: CommandBuilder, size: Size, ended:
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn versions_are_read_from_what_programs_say() {
+        assert_eq!(super::version_in("2.1.358 (Claude Code)"), Some([2, 1, 358]));
+        assert_eq!(super::version_in("codex-cli 0.180.0\n"), Some([0, 180, 0]));
+        assert_eq!(super::version_in("no idea"), None);
+    }
     use super::letters;
     #[test]
     fn letters_survive_being_cut() {

@@ -98,6 +98,11 @@ async fn run(args: &[String]) -> i32 {
     };
     let _ = util::save_private(&note, &json!({ "port": port, "secret": app.secret }).to_string());
     tokio::spawn(web::serve_here(app.clone(), listener));
+    let asking = app.clone();
+    tokio::spawn(async move {
+        let _ = tokio::task::spawn_blocking(ai::ask_versions).await;
+        asking.refresh();
+    });
     if app.wants_network() && let Err(problem) = web::open_network(&app).await { eprintln!("{problem}") }
     show(&format!("http://127.0.0.1:{port}/#k={}", app.devices.key()), args);
 

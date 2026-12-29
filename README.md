@@ -19,6 +19,8 @@ Open the program. It opens in an app window if you have Edge or Chrome, and in y
 
 The Mac app is not signed by Apple, so macOS blocks it the first time. Press **Done**, open System Settings > Privacy & Security, scroll down to Security and press **Open Anyway**. After that a double click is enough.
 
+Drop a picture on the mat, write what you want under **Task** and press **Start** (Cmd+Enter on a Mac, Ctrl+Enter elsewhere). If the AI asks something in its terminal, such as signing in the first time, a yellow line points to it.
+
 The AI is the Claude Code or Codex installed on your computer. It runs with your own account, as it does in its own window. This program never sees or stores your sign-in details.
 
 The program closes two minutes after you close its window. It stays open while an AI is working or while home network access is on.

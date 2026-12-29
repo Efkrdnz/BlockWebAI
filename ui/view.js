@@ -32,7 +32,8 @@ export class View {
 			this.picture.src = url;
 			this.picture.hidden = false;
 		});
-		this.node = h('.hole', this.picture, this.word, this.motion, this.corner);
+		this.guide = h('.guide');
+		this.node = h('.hole', this.picture, this.word, this.guide, this.motion, this.corner);
 		addEventListener('message', (e) => this.#heard(e));
 		document.addEventListener('visibilitychange', () => this.look());
 		new ResizeObserver(() => {
@@ -128,7 +129,7 @@ export class View {
 		this.changed();
 	}
 
-	render(session, { local, visible }) {
+	render(session, { local, visible, desk, needs }) {
 		this.session = session;
 		this.visible = visible;
 		const { live, history, stage } = session;
@@ -163,6 +164,17 @@ export class View {
 			return old ? null : t('view.nowhere');
 		});
 		this.word.hidden = !this.word.childNodes.length;
+		// Blockbench's own start page asks for a kind of model. Whoever lets an AI build has no answer to that.
+		const empty = here && ready && !(facts?.cubes > 0) && !history.length && !this.byHand;
+		show(this.guide, [empty, live.ai, live.connected, needs, desk.refs.length > 0, !!desk.brief.trim(), desk.sessions[0].slot], () => (!empty ? null : live.ai === 'off' && desk.sessions[0].slot !== this.slot
+			? h('.guide-card', h('strong', t('guide.second')), h('p', t('guide.secondAbout', { slot: this.slot })))
+			: live.ai !== 'off'
+			? h('.guide-card', h('strong', t(needs ? 'guide.asks' : live.connected ? 'guide.working' : 'guide.starting')), h('p', t(needs ? 'guide.asksAbout' : 'guide.workingAbout')))
+			: h('.guide-card', h('strong', t('guide.title')), h('ol',
+				h('li', { class: desk.refs.length ? 'done' : '' }, t('guide.picture')),
+				h('li', { class: desk.brief.trim() ? 'done' : '' }, t('guide.task')),
+				h('li', t('guide.start'))),
+			h('button.quiet', { onclick: () => ((this.byHand = true), this.changed()) }, t('guide.byHand')))));
 		// Blockbench only learns its language when it opens. Not while an AI is at work in it.
 		if (here && ready && this.spoken !== language() && live.ai === 'off') quietly(this.claim());
 		// A film shows the model as it was. When that changes, the pictures start anew.

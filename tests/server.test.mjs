@@ -223,6 +223,8 @@ let a, b, ai, doorA, doorB;
 test('a desk opens with two places, each with its own Blockbench and terminal', async () => {
 	await me.call('createDesk', 'Deneme Masası');
 	await me.call('updateDesk', { brief: 'Bir kılıç yap', target: 'geckolib4.item' });
+	assert.deepEqual((await me.call('state')).desk.sessions.map((session) => session.slot), ['A']);
+	await me.call('addSession');
 	const added = await me.add('Kılıç.png', Buffer.from(PIXEL.split(',')[1], 'base64'));
 	assert.equal(added.kind, 'picture');
 	await assert.rejects(me.add('kotu.exe', Buffer.from('x')), /can.t go on the desk/);
@@ -252,6 +254,19 @@ test('a clip plays in the window that has Blockbench, or as pictures', async () 
 	assert.equal((await me.call('film', 'A', { uuid: 'klip', size: 99999, fps: 500, count: 500, yaw: 10 })).pictures.length, 1);
 	const [, [asked]] = a.acts.findLast(([act]) => act === 'film');
 	assert.deepEqual([asked.uuid, asked.size, asked.fps, asked.count, asked.from], ['klip', 720, 20, 12, 0]);
+});
+
+test('an AI that started with another task is told of the new one', async () => {
+	const knows = async () => (await me.call('state')).desk.sessions[1].live.knows;
+	assert.equal(await knows(), true);
+	await me.call('updateDesk', { brief: 'Bir balta yap' });
+	assert.equal(await knows(), false);
+	await me.call('tellTask', 'B');
+	await doorB.screen((text) => text.includes('I changed the task'), 'the news');
+	assert.equal(await knows(), true);
+	await me.call('updateDesk', { brief: 'Bir kılıç yap' });
+	// Enter follows a moment after the text.
+	await wait(500);
 });
 
 test('the terminal takes letters and messages', { skip: RUN.length > 0 }, async () => {

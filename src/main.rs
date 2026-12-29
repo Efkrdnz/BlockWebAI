@@ -7,6 +7,7 @@ mod devices;
 mod door;
 mod frame;
 mod launch;
+mod mac;
 mod mcp;
 mod session;
 mod store;
@@ -24,13 +25,15 @@ const HELP: &str = "BlockWebAI
   --tab                  opens it as a tab in the usual browser
   --silent               opens nothing and prints the address
   --port <number>        another port than 48620
-  BLOCKWEBAI_HOME        another folder than Documents/BlockWebAI
+  BLOCKWEBAI_HOME        another folder than Documents/BlockWebAI,
+                         on a Mac BlockWebAI in the home folder
 
   blockwebai mcp         the AI's line, started by Claude Code or Codex";
 
 fn main() {
     let args: Vec<String> = env::args().skip(1).collect();
     let proxy = args.first().is_some_and(|word| word == "mcp");
+    if args.is_empty() && mac::step_aside() { return }
     let runtime = if proxy { tokio::runtime::Builder::new_current_thread().enable_all().build() } else { tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build() }.expect("the system gives no threads");
     if proxy { return runtime.block_on(mcp::proxy()) }
     if args.iter().any(|word| word == "--help" || word == "-h") { return println!("{HELP}") }
@@ -44,8 +47,25 @@ fn show(address: &str, args: &[String]) {
     if args.iter().any(|word| word == "--silent") { println!("{address}") } else { launch::window(address, args.iter().any(|word| word == "--tab")) }
 }
 
+/// On a Mac the documents may lie in iCloud, and the system asks before every program that goes there, each AI too.
+fn folder() -> PathBuf {
+    if cfg!(target_os = "macos") { dirs::home_dir() } else { dirs::document_dir().or_else(dirs::home_dir) }.unwrap_or_default()
+}
+/// The system or the user ends the program. The model is still to be saved.
+async fn told_to_end() {
+    #[cfg(unix)]
+    if let Ok(mut end) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        tokio::select! {
+            _ = end.recv() => {}
+            _ = tokio::signal::ctrl_c() => {}
+        }
+        return;
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
 async fn run(args: &[String]) -> i32 {
-    let home = env::var_os("BLOCKWEBAI_HOME").map(PathBuf::from).unwrap_or_else(|| dirs::document_dir().or_else(dirs::home_dir).unwrap_or_default().join("BlockWebAI"));
+    let home = env::var_os("BLOCKWEBAI_HOME").map(PathBuf::from).unwrap_or_else(|| folder().join("BlockWebAI"));
     let note = home.join(".program/acik.json");
     // Running already? Then this start only opens a window.
     if let Some(open) = fs::read(&note).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()) {
@@ -83,7 +103,7 @@ async fn run(args: &[String]) -> i32 {
     tokio::select! {
         () = app.quit.notified() => {}
         () = deserted(app.clone()) => {}
-        _ = tokio::signal::ctrl_c() => {}
+        () = told_to_end() => {}
     }
     let _ = timeout(Duration::from_secs(10), app.close_desk()).await;
     let _ = fs::remove_file(&note);

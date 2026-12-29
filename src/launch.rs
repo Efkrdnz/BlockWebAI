@@ -10,7 +10,10 @@ fn browsers() -> Vec<PathBuf> {
             found.extend(bases.iter().map(|base| base.join(program)));
         }
     } else if cfg!(target_os = "macos") {
-        for name in ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"] { found.push(format!("/Applications/{name}.app/Contents/MacOS/{name}").into()) }
+        let folders = [PathBuf::from("/Applications"), dirs::home_dir().unwrap_or_default().join("Applications")];
+        for name in ["Google Chrome", "Microsoft Edge", "Brave Browser", "Chromium"] {
+            found.extend(folders.iter().map(|folder| folder.join(format!("{name}.app/Contents/MacOS/{name}"))));
+        }
     } else {
         for name in ["google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"] { found.extend(crate::ai::find(name)) }
     }

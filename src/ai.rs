@@ -4,7 +4,7 @@ use crate::{app::App, session::Session, util::{Answer, save_private, say}};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{env, io::{Read, Write}, path::{Path, PathBuf}, sync::Arc};
+use std::{collections::HashSet, env, ffi::OsString, io::{Read, Write}, path::{Path, PathBuf}, sync::{Arc, LazyLock}};
 
 /// How much of a terminal is kept for a window that opens later.
 const KEPT: usize = 200_000;
@@ -48,19 +48,32 @@ impl Terminal {
     }
 }
 
+/// Every folder in which the user's own terminal would look, and the usual ones.
+pub static FOLDERS: LazyLock<Vec<PathBuf>> = LazyLock::new(|| {
+    let split = |path: OsString| env::split_paths(&path).collect::<Vec<_>>();
+    let mut folders = crate::mac::terminal_path().map(split).unwrap_or_default();
+    folders.extend(env::var_os("PATH").map(split).unwrap_or_default());
+    let home = dirs::home_dir().unwrap_or_default();
+    folders.push(home.join(".local/bin"));
+    if !cfg!(windows) {
+        folders.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(Into::into));
+        folders.extend([".claude/local", ".npm-global/bin", ".volta/bin", ".bun/bin"].map(|folder| home.join(folder)));
+    }
+    let mut seen = HashSet::new();
+    folders.retain(|folder| folder.is_absolute() && seen.insert(folder.clone()));
+    folders
+});
+
 /// Where a program of this name is installed.
 pub fn find(name: &str) -> Option<PathBuf> {
-    let home = dirs::home_dir().unwrap_or_default();
-    let mut folders: Vec<PathBuf> = env::var_os("PATH").map(|path| env::split_paths(&path).collect()).unwrap_or_default();
-    folders.push(home.join(".local/bin"));
+    let mut folders = FOLDERS.clone();
     let endings: &[&str] = if cfg!(windows) {
         folders.extend(env::var_os("APPDATA").map(|path| Path::new(&path).join("npm")));
         &["exe", "cmd", "bat"]
     } else {
-        folders.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(Into::into));
         &[""]
     };
-    folders.iter().filter(|folder| folder.is_absolute()).flat_map(|folder| endings.iter().map(move |ending| folder.join(name).with_extension(ending))).find(|file| file.is_file())
+    folders.iter().flat_map(|folder| endings.iter().map(move |ending| folder.join(name).with_extension(ending))).find(|file| file.is_file())
 }
 pub fn programs(app: &App) -> Value {
     json!({ "claude": find("claude").is_some(), "codex": find("codex").is_some(), "custom": app.shell().join(" ") })
@@ -106,6 +119,10 @@ pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilde
         _ => return Err("Böyle bir program tanımıyorum.".into()),
     };
     command.cwd(&session.folder);
+    // Claude Code and Codex may need Node, which lies where only the terminal looks.
+    if !cfg!(windows) && let Ok(path) = env::join_paths(FOLDERS.iter()) { command.env("PATH", path) }
+    // Finder tells nobody the language, and without it letters like ş come out broken.
+    if cfg!(target_os = "macos") && env::var_os("LANG").is_none() { command.env("LANG", "en_US.UTF-8") }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
     Ok(command)

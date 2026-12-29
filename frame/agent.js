@@ -1,0 +1,212 @@
+// The desk's hand inside Blockbench: opens and saves the model, takes pictures, passes the AI's calls to the engine.
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+async function until(test, what, ms = 90000) {
+	const end = Date.now() + ms;
+	while (!test()) {
+		if (Date.now() > end) throw new Error(`Blockbench hazır olmadı: ${what}`);
+		await wait(40);
+	}
+}
+/** The project the AI works on: the open tab. */
+const project = () => (typeof Project === 'object' && Project ? Project : null);
+const handle = (item) => `${String(item.name).replace(/[^\w.-]+/g, '_')}~${item.uuid.replace(/-/g, '').slice(0, 6)}`;
+const numbers = (vector) => vector.map((value) => Math.round(value * 100) / 100);
+
+function selection() {
+	if (!project()) return [];
+	const groups = (Group.multi_selected?.length ? Group.multi_selected : Group.first_selected ? [Group.first_selected] : []).map((group) => ({ kind: 'bone', ref: handle(group), name: group.name }));
+	const inside = new Set();
+	for (const group of Group.multi_selected ?? []) group.forEachChild((child) => inside.add(child.uuid));
+	const cubes = Cube.selected.filter((cube) => !inside.has(cube.uuid)).map((cube) => ({ kind: 'cube', ref: handle(cube), name: cube.name, size: numbers(cube.size()), at: numbers(cube.from) }));
+	return [...groups, ...cubes];
+}
+
+const api = {
+	facts() {
+		if (!project()) return null;
+		const state = window.__bbmcp?.journal.current();
+		return { uuid: Project.uuid, name: Project.name, format: Format.id, rev: state?.rev ?? 0, cubes: Cube.all.length, bones: Group.all.length, textures: Texture.all.length, animations: Animation.all?.length ?? Blockbench.Animation?.all?.length ?? 0, stage: Project.bbmcp?.stage };
+	},
+	/** Only the model, or Blockbench with its side panels. */
+	clean(on) {
+		Interface.toggleSidebar('left', !on);
+		Interface.toggleSidebar('right', !on);
+	},
+	/** clay: one colour with light and shadow, so that a shape can be judged. Else as painted. */
+	dress(clay) {
+		const mode = clay ? 'solid' : 'textured';
+		if (!project() || Project.view_mode === mode) return;
+		BarItems.view_mode.set(mode);
+		BarItems.view_mode.onChange();
+		busy();
+	},
+	/** Moves the camera back until the whole model is in view, from the side the user is looking from. */
+	frame() {
+		const view = Preview.selected;
+		if (!project() || !view || view.isOrtho) return;
+		const box = Canvas.getModelBoundingBox();
+		if (box.isEmpty()) return;
+		const centre = box.getCenter(new THREE.Vector3());
+		const radius = Math.max(box.getSize(new THREE.Vector3()).length() / 2, 8);
+		const away = view.camera.position.clone().sub(view.controls.target).normalize();
+		const half = Math.min(view.camera.fov, view.camera.fov * view.camera.aspect) / 2;
+		view.controls.target.copy(centre);
+		view.camera.position.copy(centre).addScaledVector(away, (radius / Math.sin((half * Math.PI) / 180)) * 0.95);
+		view.controls.update();
+		busy();
+	},
+	/** While paused, every change an AI asks for is refused by the plugin itself. */
+	pause(on) {
+		window.__bbmcp.paused = !!on;
+	},
+	compile() {
+		if (!project()) return null;
+		return { facts: api.facts(), content: String(Codecs.project.compile()) };
+	},
+	/** Replaces the open model. */
+	async load({ name, content }) {
+		const old = project();
+		const model = JSON.parse(content);
+		Codecs.project.load(model, { path: `${name}.bbmodel`, name, no_file: true });
+		await wait(150);
+		Project.name = model.name || name;
+		Project.saved = true;
+		if (old) {
+			const fresh = Project;
+			await old.close(true);
+			if (Project !== fresh) fresh.select();
+		}
+		busy();
+		return api.facts();
+	},
+	markSaved() {
+		if (project()) Project.saved = true;
+	},
+	/** Pictures from chosen angles without touching the user's camera. yaw 0 looks at the front (north). */
+	render({ yaws, pitch = 20, size = 512, type = 'image/png' }) {
+		if (!project()) return [];
+		const view = Screencam.NoAAPreview ?? MediaPreview;
+		const box = Canvas.getModelBoundingBox();
+		if (box.isEmpty()) return [];
+		const centre = box.getCenter(new THREE.Vector3());
+		// Fits from every side, so that a turning model keeps its size.
+		const extent = box.getSize(new THREE.Vector3());
+		const wide = Math.max(Math.hypot(extent.x, extent.z) / 2, 4);
+		const lean = (pitch * Math.PI) / 180;
+		const tall = Math.max(extent.y / 2, 4) * Math.cos(lean) + wide * Math.abs(Math.sin(lean));
+		view.resize(size, size);
+		view.setProjectionMode(false);
+		view.setFOV(30);
+		const distance = (Math.max(wide, tall) / Math.tan((15 * Math.PI) / 180)) * 0.9 + wide * 0.5;
+		return yaws.map((yaw) => {
+			const a = (yaw * Math.PI) / 180;
+			view.controls.target.copy(centre);
+			view.camera.position.set(centre.x + Math.sin(a) * Math.cos(lean) * distance, centre.y + Math.sin(lean) * distance, centre.z - Math.cos(a) * Math.cos(lean) * distance);
+			view.camera.lookAt(centre);
+			view.camera.updateMatrixWorld();
+			let url;
+			Canvas.withoutGizmos(() => {
+				view.render();
+				url = view.canvas.toDataURL(type, 0.85);
+			});
+			return url;
+		});
+	},
+	speed: () => ({ fps: Prop.fps, limit: settings.fps_limit.value }),
+};
+window.__desk = api;
+
+// ---- drawing only as often as there is something to see
+
+let quiet;
+/** Full speed while somebody turns or changes the model, a trickle otherwise. */
+function busy() {
+	settings.fps_limit.value = 60;
+	clearTimeout(quiet);
+	quiet = setTimeout(() => {
+		if (Timeline.playing || TextureAnimator.isPlaying) return busy();
+		settings.fps_limit.value = 1;
+	}, 1500);
+}
+
+// ---- the line to the program
+
+let socket;
+const tell = (event, data) => socket?.readyState === 1 && socket.send(JSON.stringify({ event, data }));
+const calls = new Map();
+
+async function plugins() {
+	const confirm = window.confirm;
+	// Both come with this program; the question is for plugins the user picks.
+	window.confirm = () => true;
+	try {
+		for (const id of ['geckolib', 'blockbench_mcp']) {
+			const content = await (await fetch(`desk/${id}.js`)).text();
+			await new BBPlugin().loadFromFile({ path: `${id}.js`, name: `${id}.js`, content }, true);
+		}
+	} finally {
+		window.confirm = confirm;
+	}
+	await until(() => window.__bbmcp && Formats.geckolib_model, 'eklentiler', 20000);
+}
+
+async function start() {
+	const style = document.createElement('style');
+	style.textContent = '#corner_logo, #windows_window_menu, #mac_window_menu, #header_free_bar, #web_download_button, #start_screen section:not(#start_files), #update_menu { display: none !important }';
+	document.head.append(style);
+	window.__engine = new Worker('desk/engine.js');
+	__engine.addEventListener('message', ({ data }) => {
+		if (data.to !== 'desk') return;
+		calls.get(data.id)?.(data.result);
+		calls.delete(data.id);
+	});
+	await until(() => typeof BBPlugin === 'function' && typeof MediaPreview === 'object' && MediaPreview && Blockbench.setup_successful, 'arayüz');
+	await plugins();
+	for (const event of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(event, busy, { capture: true, passive: true });
+	__bbmcp.journal.onEntry(({ rev, actor, label }) => (busy(), tell('change', { rev, actor, label })));
+	let last = '';
+	const look = () => {
+		const picked = selection();
+		const key = JSON.stringify(picked);
+		if (key !== last) tell('selection', picked);
+		last = key;
+	};
+	Blockbench.on('update_selection', look);
+	for (const event of ['select_project', 'close_project']) Blockbench.on(event, () => setTimeout(() => (look(), busy(), tell('project', api.facts())), 0));
+	busy();
+	// Keeps the browser from putting this page away altogether.
+	void navigator.locks?.request(`desk-${Math.random()}`, () => new Promise(() => {}));
+}
+
+async function answer({ id, act, args = [], call }) {
+	let reply;
+	try {
+		const value = call
+			? await new Promise((resolve) => (calls.set(id, resolve), __engine.postMessage({ call: { id, ...call } })))
+			: await api[act](...args);
+		reply = { id, value: value ?? null };
+	} catch (error) {
+		console.error('[desk]', act, error);
+		reply = { id, error: String(error?.message ?? error) };
+	}
+	socket.send(JSON.stringify(reply));
+}
+
+function connect(key) {
+	socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/frame?key=${key}`);
+	socket.onmessage = ({ data }) => {
+		const message = JSON.parse(data);
+		if (message.start) __engine.postMessage({ start: { ...message.start, door: `${location.origin}/fs/${key}` } });
+		else void answer(message);
+	};
+	socket.onopen = () => {
+		tell('ready', { version: Blockbench.version });
+		tell('project', api.facts());
+	};
+	// Closed by the program: another device has taken over, or the desk was put away. The page around us decides.
+	socket.onclose = () => parent.postMessage({ desk: 'gone' }, '*');
+}
+
+const key = new Promise((resolve) => addEventListener('message', ({ data, source }) => source === parent && data?.key && resolve(data.key)));
+parent.postMessage({ desk: 'hello' }, '*');
+start().then(async () => connect(await key), (error) => parent.postMessage({ desk: 'failed', problem: error.message }, '*'));

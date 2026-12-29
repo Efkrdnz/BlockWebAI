@@ -1,0 +1,201 @@
+//! Starts the user's own Claude Code or Codex in a terminal, unchanged. Signing in happens in that program, the way its
+//! maker built it. This program never sees, asks for or stores an account.
+use crate::{app::App, session::Session, util::{Answer, save_private, say}};
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{env, io::{Read, Write}, path::{Path, PathBuf}, sync::Arc};
+
+/// How much of a terminal is kept for a window that opens later.
+const KEPT: usize = 200_000;
+/// A terminal's question for the place of the cursor.
+const WHERE: &str = "\x1b[6n";
+const START: &str = "Masadaki görevi desk_task ile oku ve başla.";
+
+#[derive(Clone, Copy, Deserialize)]
+pub struct Size {
+    pub cols: u16,
+    pub rows: u16,
+}
+impl From<Size> for PtySize {
+    fn from(size: Size) -> Self {
+        PtySize { cols: size.cols.clamp(20, 500), rows: size.rows.clamp(4, 200), pixel_width: 0, pixel_height: 0 }
+    }
+}
+
+#[derive(Default)]
+pub struct Terminal {
+    pub screen: String,
+    line: Option<Line>,
+}
+struct Line {
+    master: Box<dyn MasterPty + Send>,
+    input: Box<dyn Write + Send>,
+    killer: Box<dyn ChildKiller + Send + Sync>,
+}
+impl Terminal {
+    pub fn running(&self) -> bool {
+        self.line.is_some()
+    }
+    pub fn write(&mut self, data: &[u8]) -> bool {
+        self.line.as_mut().is_some_and(|line| line.input.write_all(data).and_then(|()| line.input.flush()).is_ok())
+    }
+    pub fn resize(&self, size: Size) {
+        if size.cols > 1 && size.rows > 1 && let Some(line) = &self.line { let _ = line.master.resize(size.into()); }
+    }
+    pub fn stop(&mut self) {
+        if let Some(line) = &mut self.line { let _ = line.killer.kill(); }
+    }
+}
+
+/// Where a program of this name is installed.
+pub fn find(name: &str) -> Option<PathBuf> {
+    let home = dirs::home_dir().unwrap_or_default();
+    let mut folders: Vec<PathBuf> = env::var_os("PATH").map(|path| env::split_paths(&path).collect()).unwrap_or_default();
+    folders.push(home.join(".local/bin"));
+    let endings: &[&str] = if cfg!(windows) {
+        folders.extend(env::var_os("APPDATA").map(|path| Path::new(&path).join("npm")));
+        &["exe", "cmd", "bat"]
+    } else {
+        folders.extend(["/usr/local/bin", "/opt/homebrew/bin"].map(Into::into));
+        &[""]
+    };
+    folders.iter().filter(|folder| folder.is_absolute()).flat_map(|folder| endings.iter().map(move |ending| folder.join(name).with_extension(ending))).find(|file| file.is_file())
+}
+pub fn programs(app: &App) -> Value {
+    json!({ "claude": find("claude").is_some(), "codex": find("codex").is_some(), "custom": app.shell().join(" ") })
+}
+/// TOML literal string: no escapes, which keeps Windows paths and cmd.exe out of trouble.
+fn toml(value: &str) -> String {
+    format!("'{}'", value.replace('\'', ""))
+}
+
+/// Program and arguments for one session. Its tools come from this same program, started as `blockwebai mcp`.
+pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilder> {
+    let me = env::current_exe().map_err(say("Programın yeri bulunamadı"))?;
+    let me = dunce::simplified(&me).to_string_lossy().into_owned();
+    let door = [("BLOCKWEBAI_DOOR", format!("127.0.0.1:{}/mcp/{}", app.port, session.slot)), ("BLOCKWEBAI_KEY", session.key.clone())];
+    let program = |name: &str| find(name).ok_or_else(|| format!("{name} bu bilgisayarda bulunamadı."));
+    let mut command = match kind {
+        "claude" => {
+            let file = app.program.join(format!("mcp-{}.json", session.slot));
+            let env: serde_json::Map<_, _> = door.iter().map(|(name, value)| (name.to_string(), json!(value))).collect();
+            save_private(&file, &json!({ "mcpServers": { "blockbench": { "command": me, "args": ["mcp"], "env": env } } }).to_string()).map_err(say("Bağlantı dosyası yazılamadı"))?;
+            let mut command = CommandBuilder::new(program("claude")?);
+            // Only our server: another Blockbench server the user has set up would talk to a different window.
+            command.args(["--mcp-config", &file.to_string_lossy(), "--strict-mcp-config", "--allowedTools", "mcp__blockbench", "--", START]);
+            command
+        }
+        "codex" => {
+            let mut command = CommandBuilder::new(program("codex")?);
+            let env: Vec<String> = door.iter().map(|(name, value)| format!("{name}={}", toml(value))).collect();
+            for (key, value) in [("command", toml(&me)), ("args", "['mcp']".into()), ("env", format!("{{{}}}", env.join(","))), ("default_tools_approval_mode", toml("approve")), ("tool_timeout_sec", "180".into())] {
+                command.args(["-c".into(), format!("mcp_servers.blockbench.{key}={value}")]);
+            }
+            command.arg(START);
+            command
+        }
+        "custom" => {
+            let shell = app.shell();
+            let mut command = CommandBuilder::new(&shell[0]);
+            command.args(&shell[1..]);
+            for (name, value) in &door { command.env(name, value) }
+            command.env("BLOCKWEBAI", &me);
+            command
+        }
+        _ => return Err("Böyle bir program tanımıyorum.".into()),
+    };
+    command.cwd(&session.folder);
+    command.env("TERM", "xterm-256color");
+    command.env("COLORTERM", "truecolor");
+    Ok(command)
+}
+
+/// Text from the terminal arrives cut anywhere, also inside a letter.
+fn letters(rest: &mut Vec<u8>) -> String {
+    let mut out = String::new();
+    loop {
+        match std::str::from_utf8(rest) {
+            Ok(text) => {
+                out += text;
+                rest.clear();
+                return out;
+            }
+            Err(error) => {
+                let good = error.valid_up_to();
+                out += std::str::from_utf8(&rest[..good]).unwrap();
+                let Some(bad) = error.error_len() else {
+                    rest.drain(..good);
+                    return out;
+                };
+                out.push('\u{fffd}');
+                rest.drain(..good + bad);
+            }
+        }
+    }
+}
+
+pub fn start(session: &Arc<Session>, command: CommandBuilder, size: Size, ended: impl FnOnce(u32) + Send + 'static) -> Answer<()> {
+    let trouble = "Program başlatılamadı";
+    let mut terminal = session.terminal.lock().unwrap();
+    if terminal.running() { return Ok(()) }
+    let pair = native_pty_system().openpty(size.into()).map_err(say(trouble))?;
+    let mut child = pair.slave.spawn_command(command).map_err(say(trouble))?;
+    drop(pair.slave);
+    let mut output = pair.master.try_clone_reader().map_err(say(trouble))?;
+    let input = pair.master.take_writer().map_err(say(trouble))?;
+    terminal.line = Some(Line { master: pair.master, input, killer: child.clone_killer() });
+    terminal.screen.clear();
+    session.app.push("terminal", json!({ "slot": session.slot, "clear": true }));
+    drop(terminal);
+
+    let reading = session.clone();
+    std::thread::spawn(move || {
+        let (mut chunk, mut rest) = ([0; 16384], vec![]);
+        let mut asks = cfg!(windows);
+        while let Ok(size @ 1..) = output.read(&mut chunk) {
+            rest.extend_from_slice(&chunk[..size]);
+            let mut text = letters(&mut rest);
+            // Windows shows nothing before it has been told where the cursor stands. Perhaps no window is looking, so the
+            // answer is ours, and the windows do not get to see the question: each would answer it too.
+            if asks && let Some(at) = text.find(WHERE) {
+                asks = false;
+                text.replace_range(at..at + WHERE.len(), "");
+                reading.terminal.lock().unwrap().write(b"\x1b[1;1R");
+            }
+            // Under the lock, so that a window that opens now misses nothing and gets nothing twice.
+            let mut terminal = reading.terminal.lock().unwrap();
+            terminal.screen += &text;
+            if terminal.screen.len() > KEPT * 2 {
+                let mut cut = terminal.screen.len() - KEPT;
+                while !terminal.screen.is_char_boundary(cut) { cut += 1 }
+                terminal.screen.drain(..cut);
+            }
+            reading.app.push("terminal", json!({ "slot": reading.slot, "data": text }));
+        }
+    });
+    let session = session.clone();
+    std::thread::spawn(move || {
+        let code = child.wait().map_or(1, |status| status.exit_code());
+        // Its last words are still on their way.
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        session.terminal.lock().unwrap().line = None;
+        ended(code);
+    });
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::letters;
+    #[test]
+    fn letters_survive_being_cut() {
+        let mut rest = "aş".as_bytes()[..2].to_vec();
+        assert_eq!(letters(&mut rest), "a");
+        rest.push("ş".as_bytes()[1]);
+        assert_eq!(letters(&mut rest), "ş");
+        rest.extend([0xff, b'x']);
+        assert_eq!(letters(&mut rest), "\u{fffd}x");
+        assert!(rest.is_empty());
+    }
+}

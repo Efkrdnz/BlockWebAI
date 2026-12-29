@@ -1,0 +1,333 @@
+//! The doors. Everything that comes in passes `guard` first: the right name in the address (so that no foreign site can
+//! point its own name here), the right origin (so that no foreign page can talk to us), and a cookie or a key.
+use crate::{app::{App, Client, Open}, devices::Device, door, frame, mcp, util::{Answer, same, say}};
+use axum::{Json, Router, body::Bytes, extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}};
+use futures_util::{SinkExt, StreamExt};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{net::{IpAddr, Ipv4Addr, SocketAddr}, sync::Arc};
+use tokio::{net::TcpListener, sync::{Notify, mpsc}};
+
+include!(concat!(env!("OUT_DIR"), "/files.rs"));
+
+pub fn file(name: &str) -> Option<(bool, &'static [u8])> {
+    FILES.binary_search_by(|(known, ..)| (*known).cmp(name)).ok().map(|at| (FILES[at].1, FILES[at].2))
+}
+fn mime(name: &str) -> &'static str {
+    match name.rsplit('.').next().unwrap_or("") {
+        "html" => "text/html; charset=utf-8", "js" => "text/javascript; charset=utf-8", "css" => "text/css; charset=utf-8", "json" => "application/json", "webmanifest" => "application/manifest+json",
+        "svg" => "image/svg+xml", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", "ico" => "image/x-icon",
+        "woff2" => "font/woff2", "woff" => "font/woff", "ttf" => "font/ttf", "wasm" => "application/wasm",
+        _ => "application/octet-stream",
+    }
+}
+
+const PAGE: &str = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: data: blob: http://*.localhost:*; frame-src 'self' http://*.localhost:*; worker-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+/// Blockbench builds code while it runs. It gets no way out of this computer: no plugin store, no counting, no updates.
+const BLOCKBENCH: &str = "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' data: blob: ws:; worker-src 'self' blob:; frame-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'";
+/// What the user dropped on the desk is shown and never run, also when it is an SVG with a script in it.
+const DROPPED: &str = "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+const COOKIE: &str = "blockwebai";
+
+/// Which door a request came through.
+#[derive(Clone, Copy)]
+enum Side { Here, Network(Ipv4Addr) }
+#[derive(Clone)]
+struct Door {
+    app: Arc<App>,
+    side: Side,
+}
+impl Door {
+    fn here(&self) -> bool {
+        matches!(self.side, Side::Here)
+    }
+}
+#[derive(Clone, Copy, PartialEq)]
+enum Name { Main, Session }
+
+fn text(status: StatusCode, words: &'static str) -> Response {
+    (status, words).into_response()
+}
+
+async fn guard(State(door): State<Door>, ConnectInfo(from): ConnectInfo<SocketAddr>, request: Request, next: Next) -> Response {
+    let near = match (door.side, from.ip()) {
+        (Side::Here, ip) => ip.is_loopback(),
+        // A line that was open before the network was closed ends here too.
+        (Side::Network(own), IpAddr::V4(ip)) => ip.is_private() && door.app.network.lock().unwrap().iter().any(|open| open.address == own),
+        _ => false,
+    };
+    let host = request.headers().get(header::HOST).and_then(|host| host.to_str().ok()).unwrap_or("").to_string();
+    let bare = host.strip_suffix(&format!(":{}", door.app.port)).unwrap_or("");
+    let name = match door.side {
+        Side::Here if ["127.0.0.1", "localhost"].contains(&bare) => Some(Name::Main),
+        Side::Here if ["a.localhost", "b.localhost", "c.localhost"].contains(&bare) => Some(Name::Session),
+        Side::Network(ip) if bare == ip.to_string() => Some(Name::Main),
+        _ => None,
+    };
+    let (true, Some(name)) = (near, name) else { return text(StatusCode::MISDIRECTED_REQUEST, "Bu adres tanınmıyor.") };
+    let path = request.uri().path().to_string();
+    let frames = path == "/ping" || path == "/frame" || path.starts_with("/bb/") || path.starts_with("/fs/");
+    if name == Name::Session && !frames { return text(StatusCode::NOT_FOUND, "") }
+    // A browser names the page a request comes from. The AI's line comes from no page.
+    let origin = request.headers().get(header::ORIGIN).map(|origin| origin.as_bytes() == format!("http://{host}").as_bytes());
+    let program = path.starts_with("/mcp/") || path == "/again";
+    let acts = request.method() != Method::GET || path == "/ws" || path == "/frame";
+    let fits = if program { origin.is_none() && door.here() } else { origin.unwrap_or(!acts) || path == "/ping" };
+    if !fits { return text(StatusCode::FORBIDDEN, "Bu istek başka bir sayfadan geliyor.") }
+    let mut answer = next.run(request).await;
+    let headers = answer.headers_mut();
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    if !headers.contains_key(header::CACHE_CONTROL) { headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store")); }
+    if !headers.contains_key(header::CONTENT_SECURITY_POLICY) { headers.insert(header::CONTENT_SECURITY_POLICY, HeaderValue::from_static("default-src 'none'; frame-ancestors 'none'")); }
+    answer
+}
+
+/// Somebody who has been let in.
+struct Known(Device);
+impl FromRequestParts<Door> for Known {
+    type Rejection = Response;
+    async fn from_request_parts(parts: &mut Parts, door: &Door) -> Result<Self, Response> {
+        device(&parts.headers, door).map(Known).ok_or_else(|| text(StatusCode::UNAUTHORIZED, "Önce bağlanman gerekiyor."))
+    }
+}
+fn device(headers: &HeaderMap, door: &Door) -> Option<Device> {
+    let cookies = headers.get_all(header::COOKIE).iter().filter_map(|value| value.to_str().ok()).flat_map(|all| all.split(';'));
+    // Cookies know no ports: another program on this address may have left one with our name.
+    cookies.filter_map(|pair| pair.trim().strip_prefix(COOKIE)?.strip_prefix('=')).take(4).find_map(|cookie| door.app.devices.known(cookie, door.here()))
+}
+fn bearer(headers: &HeaderMap) -> &str {
+    headers.get(header::AUTHORIZATION).and_then(|value| value.to_str().ok()).and_then(|value| value.strip_prefix("Bearer ")).unwrap_or("")
+}
+fn let_in(cookie: &str) -> Response {
+    ([(header::SET_COOKIE, format!("{COOKIE}={cookie}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000"))], "").into_response()
+}
+
+fn built_in(name: &str, headers: &HeaderMap, policy: String) -> Response {
+    let Some((packed, data)) = file(name) else { return StatusCode::NOT_FOUND.into_response() };
+    let tag = concat!("\"", env!("BUILD"), "\"");
+    let shared = [(header::ETAG, HeaderValue::from_static(tag)), (header::CACHE_CONTROL, HeaderValue::from_static("no-cache")), (header::CONTENT_SECURITY_POLICY, HeaderValue::from_str(&policy).unwrap())];
+    if headers.get(header::IF_NONE_MATCH).is_some_and(|known| known == tag) { return (StatusCode::NOT_MODIFIED, shared).into_response() }
+    let mut answer = (shared, [(header::CONTENT_TYPE, mime(name))], data).into_response();
+    if packed { answer.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip")); }
+    answer
+}
+async fn page(headers: HeaderMap) -> Response {
+    built_in("ui/index.html", &headers, PAGE.into())
+}
+async fn page_file(Path(name): Path<String>, headers: HeaderMap) -> Response {
+    built_in(&format!("ui/{name}"), &headers, PAGE.into())
+}
+async fn blockbench(State(door): State<Door>, Path(name): Path<String>, headers: HeaderMap) -> Response {
+    let port = door.app.port;
+    built_in(&format!("bb/{name}"), &headers, format!("{BLOCKBENCH}; frame-ancestors 'self' http://127.0.0.1:{port} http://localhost:{port}"))
+}
+
+async fn me(State(door): State<Door>, headers: HeaderMap) -> Json<Value> {
+    let device = device(&headers, &door);
+    Json(json!({ "in": device.is_some(), "local": door.here(), "name": device.map(|device| device.name) }))
+}
+#[derive(Deserialize)]
+struct Enter { key: String }
+async fn enter(State(door): State<Door>, Json(Enter { key }): Json<Enter>) -> Response {
+    match door.here().then(|| door.app.devices.enter(&key)).flatten() {
+        Some(cookie) => let_in(&cookie),
+        None => text(StatusCode::FORBIDDEN, "Bu pencerenin anahtarı eskimiş. BlockWebAI'ı simgesinden yeniden aç."),
+    }
+}
+#[derive(Deserialize)]
+struct Pair { code: String, name: String }
+async fn pair(State(door): State<Door>, Json(Pair { code, name }): Json<Pair>) -> Response {
+    match door.app.devices.pair(code.trim(), &name) {
+        Ok(cookie) => {
+            door.app.refresh();
+            let_in(&cookie)
+        }
+        Err(problem) => text(StatusCode::FORBIDDEN, problem),
+    }
+}
+/// A second start of the program, which asks the first one for a new window.
+async fn again(State(door): State<Door>, headers: HeaderMap) -> Response {
+    if !same(bearer(&headers), &door.app.secret) { return StatusCode::FORBIDDEN.into_response() }
+    door.app.devices.key().into_response()
+}
+
+#[derive(Deserialize)]
+struct FileName { name: String }
+async fn add_reference(State(door): State<Door>, _: Known, Query(FileName { name }): Query<FileName>, body: Bytes) -> Response {
+    match door.app.add_reference(&name, &body) {
+        Ok(added) => Json(added).into_response(),
+        Err(problem) => (StatusCode::BAD_REQUEST, problem).into_response(),
+    }
+}
+async fn desk_file(State(door): State<Door>, _: Known, Path(address): Path<String>) -> Response {
+    let folder = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.folder.clone());
+    let Some(data) = folder.and_then(|folder| std::fs::read(door::below(&folder, &address).ok()?).ok()) else { return StatusCode::NOT_FOUND.into_response() };
+    // Named by a fresh number each, so they never change. Marked pictures do.
+    let keep = if address.contains("/gecmis/") { "private, max-age=86400" } else { "no-cache" };
+    ([(header::CONTENT_TYPE, mime(&address)), (header::CACHE_CONTROL, keep), (header::CONTENT_SECURITY_POLICY, DROPPED)], data).into_response()
+}
+async fn model(State(door): State<Door>, _: Known, Path(slot): Path<String>) -> Response {
+    let session = door.app.sessions.lock().unwrap().get(&slot).cloned();
+    let name = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.data.name.clone()).unwrap_or_default();
+    let Some(session) = session else { return StatusCode::NOT_FOUND.into_response() };
+    match session.model().await {
+        Ok(data) => {
+            let name: String = format!("{name} {slot}.bbmodel").bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+            ([(header::CONTENT_TYPE, "application/octet-stream".into()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"model.bbmodel\"; filename*=UTF-8''{name}"))], data).into_response()
+        }
+        Err(problem) => (StatusCode::NOT_FOUND, problem).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Key { key: String }
+async fn frame_line(State(door): State<Door>, Query(Key { key }): Query<Key>, upgrade: WebSocketUpgrade) -> Response {
+    if !door.app.sessions.lock().unwrap().values().any(|session| session.hosting(&key)) { return StatusCode::FORBIDDEN.into_response() }
+    upgrade.max_message_size(256 << 20).max_frame_size(256 << 20).on_upgrade(move |socket| frame::serve(door.app, socket, key))
+}
+#[derive(Deserialize)]
+struct Place { path: String, to: Option<String> }
+async fn files(State(door): State<Door>, Path((key, what)): Path<(String, String)>, Query(Place { path, to }): Query<Place>, body: Bytes) -> Response {
+    let session = door.app.sessions.lock().unwrap().values().find(|session| session.hosting(&key)).cloned();
+    let refs = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.refs());
+    let (Some(session), Some(refs)) = (session, refs) else { return StatusCode::FORBIDDEN.into_response() };
+    let roots = [session.folder.clone(), refs];
+    tokio::task::spawn_blocking(move || door::serve(&what, &path, to.as_deref(), body, &roots)).await.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+async fn ai_line(State(door): State<Door>, Path(slot): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let session = door.app.sessions.lock().unwrap().get(&slot).cloned();
+    let Some(session) = session.filter(|session| same(&session.key, bearer(&headers))) else { return StatusCode::FORBIDDEN.into_response() };
+    mcp::answer(&door.app, &session, &body).await
+}
+
+async fn line(State(door): State<Door>, Known(device): Known, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.max_message_size(64 << 20).max_frame_size(64 << 20).on_upgrade(move |socket| talk(door.app, device, socket))
+}
+/// One window, from hello to goodbye.
+async fn talk(app: Arc<App>, device: Device, socket: WebSocket) {
+    let page = App::page_name();
+    let (mut to, mut from) = socket.split();
+    let (out, mut outgoing) = mpsc::unbounded_channel::<String>();
+    let end = Arc::new(Notify::new());
+    let _ = out.send(json!({ "event": "hello", "data": { "page": page, "device": { "id": device.id, "name": device.name, "local": device.local, "type": device.types } } }).to_string());
+    app.clients.lock().unwrap().insert(page.clone(), Client { device: device.clone(), out: out.clone(), end: end.clone() });
+    let writer = tokio::spawn(async move {
+        while let Some(text) = outgoing.recv().await {
+            if to.send(Message::Text(text.into())).await.is_err() { break }
+        }
+    });
+    loop {
+        let message = tokio::select! {
+            message = from.next() => message,
+            () = end.notified() => break,
+        };
+        let text = match message {
+            Some(Ok(Message::Text(text))) => text,
+            Some(Ok(Message::Close(_)) | Err(_)) | None => break,
+            _ => continue,
+        };
+        let Ok(question) = serde_json::from_str::<Value>(&text) else { continue };
+        let (id, act) = (question["id"].clone(), question["act"].as_str().unwrap_or("").to_string());
+        let answer = move |result: Answer| match result {
+            Ok(value) => json!({ "id": id, "value": value }).to_string(),
+            Err(problem) => json!({ "id": id, "error": problem }).to_string(),
+        };
+        if act == "terminalScreen" {
+            // Put in line under the terminal's lock: news before it are in it, news after it come after it.
+            let session = app.sessions.lock().unwrap().get(question["args"][0].as_str().unwrap_or("")).cloned();
+            match session {
+                Some(session) => {
+                    let terminal = session.terminal.lock().unwrap();
+                    let _ = out.send(answer(Ok(terminal.screen.as_str().into())));
+                }
+                None => drop(out.send(answer(Ok("".into())))),
+            }
+        } else if ["terminalInput", "updateDesk", "setMarks"].contains(&act.as_str()) {
+            // Letters and marks stay in the order they were made.
+            let _ = out.send(answer(app.act(&page, &device, &act, &question["args"]).await));
+        } else {
+            let (app, page, device, out) = (app.clone(), page.clone(), device.clone(), out.clone());
+            tokio::spawn(async move { out.send(answer(app.act(&page, &device, &act, &question["args"]).await)) });
+        }
+    }
+    app.left(&page);
+    writer.abort();
+}
+
+fn router(door: Door) -> Router {
+    Router::new()
+        .route("/", get(page))
+        .route("/{name}", get(page_file))
+        .route("/bb/{*name}", get(blockbench))
+        .route("/ping", get(|| async { "" }))
+        .route("/api/me", get(me))
+        .route("/api/enter", post(enter))
+        .route("/api/pair", post(pair))
+        .route("/api/ref", post(add_reference))
+        .route("/api/model/{slot}", get(model))
+        .route("/desk/{*address}", get(desk_file))
+        .route("/ws", get(line))
+        .route("/frame", get(frame_line))
+        .route("/fs/{key}/{what}", post(files))
+        .route("/mcp/{slot}", post(ai_line))
+        .route("/again", post(again))
+        .layer(DefaultBodyLimit::max(256 << 20))
+        .layer(middleware::from_fn_with_state(door.clone(), guard))
+        .with_state(door)
+}
+
+pub async fn serve_here(app: Arc<App>, listener: TcpListener) {
+    let door = Door { app, side: Side::Here };
+    let _ = axum::serve(listener, router(door).into_make_service_with_connect_info::<SocketAddr>()).await;
+}
+
+/// The home network's addresses of this computer, the likeliest first. Never one that the internet can reach.
+fn addresses() -> Vec<Ipv4Addr> {
+    let mut found: Vec<(u8, Ipv4Addr)> = if_addrs::get_if_addrs().into_iter().flatten().filter_map(|card| {
+        let IpAddr::V4(ip) = card.ip() else { return None };
+        if !ip.is_private() { return None }
+        let name = card.name.to_lowercase();
+        let made_up = ["docker", "veth", "vethernet", "br-", "virbr", "vmnet", "vbox", "virtualbox", "vmware", "tun", "tap", "wsl", "zt", "tailscale", "wg"].iter().any(|word| name.starts_with(word) || (word.len() > 4 && name.contains(word)));
+        if made_up { return None }
+        Some((match ip.octets()[0] { 192 => 0, 10 => 1, _ => 2 }, ip))
+    }).collect();
+    found.sort();
+    found.dedup();
+    found.into_iter().map(|(_, ip)| ip).collect()
+}
+pub fn address(app: &App) -> Option<String> {
+    app.network.lock().unwrap().first().map(|open| format!("http://{}:{}", open.address, app.port))
+}
+pub async fn open_network(app: &Arc<App>) -> Answer<()> {
+    close_network(app);
+    let all = addresses();
+    if all.is_empty() { return Err("Bu bilgisayar bir ev ağına bağlı görünmüyor.".into()) }
+    let mut trouble = None;
+    for ip in all {
+        let listener = match TcpListener::bind((ip, app.port)).await {
+            Ok(listener) => listener,
+            Err(error) => {
+                trouble = Some(say("Ağ açılamadı")(error));
+                continue;
+            }
+        };
+        let stop = Arc::new(Notify::new());
+        app.network.lock().unwrap().push(Open { address: ip, stop: stop.clone() });
+        let door = Door { app: app.clone(), side: Side::Network(ip) };
+        tokio::spawn(async move {
+            let server = axum::serve(listener, router(door).into_make_service_with_connect_info::<SocketAddr>());
+            tokio::select! { _ = server => {}, () = stop.notified() => {} }
+        });
+    }
+    match trouble {
+        Some(problem) if app.network.lock().unwrap().is_empty() => Err(problem),
+        _ => Ok(()),
+    }
+}
+pub fn close_network(app: &App) {
+    app.devices.no_code();
+    for open in app.network.lock().unwrap().drain(..) { open.stop.notify_one() }
+    // The door is shut, and those who are inside go too.
+    for client in app.clients.lock().unwrap().values().filter(|client| !client.device.local) { client.end.notify_one() }
+}

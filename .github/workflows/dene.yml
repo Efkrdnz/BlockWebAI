@@ -1,0 +1,78 @@
+# Builds and tests the program on the three systems. Only when somebody presses the button (Actions > dene > Run workflow):
+# minutes on a private repository are paid from the owner's allowance.
+name: dene
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dene-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  icerik:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      # What the program carries is the same everywhere, so it is made once.
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist
+          retention-days: 3
+
+  program:
+    needs: icerik
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { system: windows-latest, name: windows-x64, target: x86_64-pc-windows-msvc, file: blockwebai.exe }
+          - { system: macos-latest, name: mac-arm64, target: aarch64-apple-darwin, file: blockwebai }
+          - { system: ubuntu-22.04, name: linux-x64, target: x86_64-unknown-linux-gnu, file: blockwebai }
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist
+      - run: rustup toolchain install stable --profile minimal --target ${{ matrix.target }} && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: ${{ matrix.name }}-${{ hashFiles('Cargo.lock') }}
+      - run: npm ci --ignore-scripts
+      - run: cargo test --release --locked --target ${{ matrix.target }}
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - run: npm test
+        env:
+          BLOCKWEBAI_BIN: target/${{ matrix.target }}/release/${{ matrix.file }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blockwebai-${{ matrix.name }}
+          path: target/${{ matrix.target }}/release/${{ matrix.file }}
+          retention-days: 14

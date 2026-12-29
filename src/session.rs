@@ -1,28 +1,16 @@
 //! One place at the desk: a Blockbench, an AI, and what has passed between them and the user.
-use crate::{ai::{self, Size, Terminal}, app::App, frame::Frame, store::{Desk, Entry, History, LogLine, Note, STAGES, Waiting, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
+use crate::{ai::{self, Size, Terminal}, app::App, frame::Frame, lang::{self, t}, store::{Desk, Entry, History, LogLine, Note, STAGES, Waiting, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
 use tokio::{sync::Notify, time::{Instant, sleep, sleep_until, timeout}};
 
-pub fn stage_name(stage: &str) -> &'static str {
-    match stage { "shape" => "Şekil", "texture" => "Doku", _ => "Animasyon" }
-}
 /// Tools that belong to a later stage. Everything else is free from the start.
 fn later(tool: &str) -> Option<&'static str> {
     match tool {
         "bb_paint" | "bb_skin" => Some("texture"),
         "bb_animate" | "bb_keys" | "bb_effect" => Some("animation"),
         _ => None,
-    }
-}
-/// For the history, where the AI gave no name to its step.
-fn step(tool: &str) -> &str {
-    match tool {
-        "bb_build" => "Parça kuruldu", "bb_edit" => "Parça düzeltildi", "bb_draw" => "Düz parça çizildi", "bb_trace" => "Resimden şekil", "bb_reference" => "Resim okundu", "bb_mesh" => "3D dosya okundu", "bb_cast" => "3D dosyadan şekil",
-        "bb_uv" => "UV yerleşimi", "bb_palette" => "Renkler", "bb_texture" => "Doku hazırlığı", "bb_paint" => "Boyama", "bb_skin" => "Resimden doku", "bb_animate" => "Animasyon", "bb_keys" => "Animasyon düzeltildi", "bb_effect" => "Efekt", "bb_undo" => "Geri alma",
-        "bb_brief" => "Tasarım notu", "bb_target" => "Hedef", "bb_project" => "Proje", "bb_display" => "Elde duruş", "bb_waive" => "Uyarı notu",
-        other => other,
     }
 }
 const QUIET: Duration = Duration::from_millis(1200);
@@ -100,8 +88,8 @@ fn number(facts: &Value, name: &str) -> u32 {
 
 impl Session {
     pub fn open(app: &Arc<App>, desk: &Desk, slot: &str) -> Answer<Arc<Session>> {
-        let folder = desk.folder.join(format!("oturum-{slot}"));
-        let history = History::open(folder.join("gecmis"))?;
+        let folder = desk.folder.join(format!("session-{slot}"));
+        let history = History::open(folder.join("history"))?;
         let session = Arc::new(Session {
             app: app.clone(), slot: slot.into(), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", connected: false, ai: "off", tool: None, facts: Value::Null, selection: json!([]), playing: Value::Null, paused: false, problem: None, host: None, calls: 0, user_edits: 0 }),
@@ -113,7 +101,7 @@ impl Session {
 
     /// The desk while it is open. Never call it with one of the session's own locks held.
     fn desk<T>(&self, run: impl FnOnce(&mut Desk) -> T) -> Answer<T> {
-        self.app.desk.lock().unwrap().as_mut().map(run).ok_or_else(|| "Masa kapandı.".into())
+        self.app.desk.lock().unwrap().as_mut().map(run).ok_or_else(|| t("error.deskClosed"))
     }
     fn work<T>(&self, run: impl FnOnce(&mut Work) -> T) -> Answer<T> {
         self.desk(|desk| run(desk.work(&self.slot)))
@@ -159,7 +147,7 @@ impl Session {
         self.host.lock().unwrap().as_ref()?.frame.clone()
     }
     pub async fn act(&self, act: &str, args: Value) -> Answer {
-        self.frame().ok_or("Blockbench açık değil.")?.ask(json!({ "act": act, "args": args }), Duration::from_secs(40)).await
+        self.frame().ok_or_else(|| t("error.blockbenchClosed"))?.ask(json!({ "act": act, "args": args }), Duration::from_secs(40)).await
     }
     pub fn hosted_by(&self, page: &str) -> bool {
         self.host.lock().unwrap().as_ref().is_some_and(|host| host.name.page == page)
@@ -210,8 +198,8 @@ impl Session {
     pub async fn arrived(self: &Arc<Self>, key: &str, frame: &Arc<Frame>) -> Answer<()> {
         {
             let mut host = self.host.lock().unwrap();
-            let host = host.as_mut().filter(|host| crate::util::same(&host.key, key)).ok_or("Bu anahtar artık geçerli değil.")?;
-            if host.frame.is_some() { return Err("Blockbench zaten bağlı.".into()) }
+            let host = host.as_mut().filter(|host| crate::util::same(&host.key, key)).ok_or_else(|| t("error.keyOver"))?;
+            if host.frame.is_some() { return Err(t("error.alreadyConnected")) }
             host.frame = Some(frame.clone());
         }
         let roots = [self.folder.clone(), self.desk(|desk| desk.refs())?].map(|path| crate::door::outside(&path));
@@ -261,14 +249,14 @@ impl Session {
                 if new { self.dress().await }
             }
             "change" => {
-                let label = data["label"].as_str().unwrap_or("Değişiklik").to_string();
+                let label = data["label"].as_str().unwrap_or("@past.change").to_string();
                 let user = data["actor"] == "user";
                 {
                     let mut live = self.live.lock().unwrap();
                     if user { live.user_edits += 1 }
                     if live.facts.is_object() { live.facts["rev"] = data["rev"].clone() }
                 }
-                self.soil(if user { "sen" } else { "ai" }, label);
+                self.soil(if user { "user" } else { "ai" }, label);
             }
             _ => return,
         }
@@ -332,7 +320,7 @@ impl Session {
             return known;
         }
         let picture = self.act("render", json!([{ "yaws": [35], "pitch": 20, "size": 320 }])).await.ok().and_then(|urls| from_url(urls[0].as_str()?));
-        let (by, label) = cause.map_or(("ai".into(), "Değişiklik".into()), |cause| (cause.by, cause.label));
+        let (by, label) = cause.map_or(("ai".into(), "@past.change".into()), |cause| (cause.by, cause.label));
         let entry = Entry {
             n: 0, at: 0, file: String::new(), picture: None, by, label: label.strip_prefix("AI: ").unwrap_or(&label).into(), stage: self.work(|work| work.stage.clone()).ok()?,
             cubes: number(&facts, "cubes"), textures: number(&facts, "textures"), animations: number(&facts, "animations"), print,
@@ -358,8 +346,8 @@ impl Session {
         self.dress().await;
         let _ = self.act("frame", json!([])).await;
         self.note(format!("They went back to an earlier version of the model (no. {n}, \"{}\", stage {}). Everything after it is gone. Read the model again with bb_context before you change anything.", old.label, old.stage));
-        self.log("geri", format!("{n}. sürüme dönüldü: {}", old.label));
-        self.soil("sen", format!("{n}. sürüme dönüş"));
+        self.log("back", format!("Back to version {n}: {}", old.label));
+        self.soil("user", format!("@past.back|{n}"));
         self.keep(None, None).await;
         self.save_desk();
         self.changed();
@@ -368,7 +356,7 @@ impl Session {
     /// The finished model as a file.
     pub async fn model(&self) -> Answer<Vec<u8>> {
         self.keep(None, None).await;
-        fs::read(self.folder.join("model.bbmodel")).map_err(|_| "Bu oturumda henüz model yok.".into())
+        fs::read(self.folder.join("model.bbmodel")).map_err(|_| t("error.noModel"))
     }
 
     // ---- called by this session's AI
@@ -419,7 +407,7 @@ impl Session {
             live.tool = None;
             live.calls += 1;
         }
-        if writes && ok { self.soil("ai", label.filter(|label| !label.is_empty()).unwrap_or_else(|| step(name).into())) }
+        if writes && ok { self.soil("ai", label.filter(|label| !label.is_empty()).unwrap_or_else(|| format!("@step.{name}"))) }
         self.changed();
         let mut result = result.unwrap_or_else(|problem| text(format!("{problem} The change may or may not have been made: call bb_context before repeating it."), true));
         let news = std::mem::take(&mut *self.unread.lock().unwrap());
@@ -448,14 +436,14 @@ impl Session {
                 format!("# Stages\n{}{}\nIn the words of bb_brief: shape is brief to form, texture is uv to texture, animation is the rest up to final. Where a bb_ tool tells you to move on, this order still holds.", order.join("\n"), if data.in_order { "" } else { "\nThe user does not insist on the order: go through on your own and hand in the finished model as animation." }),
             ];
             if !work.notes.is_empty() { parts.push(format!("# What the user has said since\n{}", list(work.notes.iter().map(|note| note.text.clone()).collect()))) }
-            let mut said: Vec<String> = work.log.iter().rev().filter(|line| line.kind == "sunuldu").take(3).map(|line| line.text.clone()).collect();
+            let mut said: Vec<String> = work.log.iter().rev().filter(|line| line.kind == "handed in").take(3).map(|line| line.text.clone()).collect();
             said.reverse();
             if !said.is_empty() { parts.push(format!("# What was handed in so far, by you or an AI before you\n{}", list(said))) }
             if STAGES.iter().all(|name| work.approved.contains_key(*name)) { parts.push("Everything is approved: change nothing unless the user asks for it.".into()) }
             parts.push(format!("# References on the desk\n{}", if data.refs.is_empty() { "none".into() } else {
                 format!("{}\nLook at them with desk_references before you design.", list(data.refs.iter().map(|item| format!("{} ({}, {} marks) id {}", item.name, if item.kind == "model" { "3D file" } else { "picture" }, item.marks.len(), item.id)).collect()))
             }));
-            parts.push("Write to the user in the language of the task.".into());
+            parts.push("Write to the user in the language of the task and of their own messages, also in desk_submit. Fixed lines of the desk are always English.".into());
             text(parts.join("\n\n"), false)
         })
     }
@@ -501,10 +489,10 @@ impl Session {
         if in_order && rank(stage) > rank(&at) { return Err(format!("Hand in the {at} first.")) }
         let facts = self.act("facts", json!([])).await.map_err(|_| "Blockbench is not open. Ask the user to open the BlockWebAI page.")?;
         if number(&facts, "cubes") == 0 { return Err("There is no model in Blockbench yet.".into()) }
-        self.soil("ai", format!("{} onaya sunuldu", stage_name(stage)));
+        self.soil("ai", format!("@past.handedIn.{stage}"));
         let entry = self.keep(Some(stage), None).await;
         let _ = self.act("frame", json!([])).await;
-        self.log("sunuldu", &summary);
+        self.log("handed in", &summary);
         self.work(|work| work.waiting = Some(Waiting { stage: stage.into(), summary, at: now(), n: entry.map(|entry| entry.n) }))?;
         self.save_desk();
         self.changed();
@@ -519,7 +507,7 @@ impl Session {
         // Taken at once, so that two devices cannot answer the same question.
         let Some(waiting) = self.work(|work| work.waiting.take())? else { return Ok(()) };
         let stage = waiting.stage.as_str();
-        let name = stage_name(stage);
+        let name = stage[..1].to_uppercase() + &stage[1..];
         let extra = if said.is_empty() { String::new() } else { format!(" {said}") };
         let message;
         if approve {
@@ -530,17 +518,17 @@ impl Session {
                 work.sent_back = None;
                 if let Some(next) = next { work.stage = (*next).into() }
             })?;
-            message = format!("{name} onaylandı.{extra} {}", next.map_or("Model tamam, başka bir şey yapma.".into(), |next| format!("{} aşamasına geç.", stage_name(next))));
+            message = format!("{name} approved.{extra} {}", next.map_or("The model is finished, change nothing else.".into(), |next| format!("Go on with the {next}.")));
             self.note(format!("They approved the {stage}.{}", if said.is_empty() { String::new() } else { format!(" They said: \"{said}\"") }));
-            self.log("onay", format!("{name} onaylandı.{extra}"));
+            self.log("approved", format!("{name} approved.{extra}"));
         } else {
             self.work(|work| {
                 work.stage = stage.into();
                 work.sent_back = Some(stage.into());
             })?;
-            message = format!("{name} henüz olmadı: {} Düzeltince yeniden onaya sun.", if said.is_empty() { "bir daha bak ve düzelt." } else { said });
+            message = format!("{name} not approved yet: {} Hand it in again when that is fixed.", if said.is_empty() { "look again and fix what you see." } else { said });
             self.note(format!("They sent the {stage} back: \"{}\"", if said.is_empty() { "look again and fix it" } else { said }));
-            self.log("düzeltme", if said.is_empty() { "Düzeltme istendi." } else { said });
+            self.log("sent back", if said.is_empty() { "Look again." } else { said });
         }
         self.dress().await;
         self.save_desk();
@@ -552,10 +540,10 @@ impl Session {
     /// A line from the user, with the parts they have selected in Blockbench.
     pub fn message(self: &Arc<Self>, said: &str, with_selection: bool) -> Answer<bool> {
         let parts: Vec<String> = if with_selection { self.live.lock().unwrap().selection.as_array().into_iter().flatten().filter_map(|item| item["ref"].as_str().map(Into::into)).collect() } else { vec![] };
-        let full = if parts.is_empty() { said.to_string() } else { format!("{said} (Blockbench'te seçtiğim parçalar: {})", parts.join(", ")) };
+        let full = if parts.is_empty() { said.to_string() } else { format!("{said} (parts I selected in Blockbench: {})", parts.join(", ")) };
         // Writing to the AI is an answer: it may work on again.
         let answered = self.work(|work| work.waiting.take().is_some())?;
-        self.log("sen", &full);
+        self.log("user", &full);
         self.live.lock().unwrap().user_edits = 0;
         let sent = self.say(&full);
         if answered || !sent { self.note(format!("They {}: \"{full}\"", if answered { "answered the hand-in with" } else { "wrote" })) }
@@ -590,11 +578,11 @@ impl Session {
         self.save_desk();
         // Claude Code reads the one, Codex the other. Only in this folder: the user's own settings and skills stay as they are.
         let guide = format!("{GUIDE}\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or(""));
-        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), &guide).map_err(crate::util::say("Oturum klasörüne yazılamadı"))? }
+        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), &guide).map_err(crate::util::say(t("error.sessionFolder")))? }
         let command = ai::command(kind, &self.app, self)?;
         let session = self.clone();
         ai::start(self, command, size, move |code| {
-            session.app.push("terminal", json!({ "slot": session.slot, "data": format!("\r\n\x1b[2m[program kapandı, kod {code}]\x1b[0m\r\n") }));
+            session.app.push("terminal", json!({ "slot": session.slot, "data": format!("\r\n\x1b[2m{}\x1b[0m\r\n", lang::with("program.ended", "code", code)) }));
             let mut live = session.live.lock().unwrap();
             live.ai = "off";
             live.tool = None;
@@ -646,7 +634,8 @@ tools of the "blockbench" server. This folder is only for files that those tools
 The desk saves the model by itself after every change. Save or export only when the user asks for a file.
 
 Another AI may work on the same task beside you in its own Blockbench. You cannot see it, and it does not matter to you.
-Speak the user's language (their messages show it), briefly. No file edits, no shell commands, no web searches.
+Speak the user's language, briefly: the one in which the task is written and in which they write to you. The lines that the
+desk itself types, such as approvals, are always English and say nothing about their language. No file edits, no shell commands, no web searches.
 "#;
 
 #[cfg(test)]

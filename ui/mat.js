@@ -1,24 +1,25 @@
 // The cutting mat: references lie on it, and the user marks the spots that matter.
 import { ask, h, quietly, show, toast, touch } from './dom.js';
+import { t } from './lang.js';
 import { post } from './net.js';
 
 /** The engine's own names for what Minecraft can load. */
 const TARGETS = [
-	['', 'Hedefi yapay zekâ seçsin'],
-	['java_block.1_20_1', 'Eşya ya da blok, 1.20.1'],
-	['java_block.1_21_1', 'Eşya ya da blok, 1.21.1'],
-	['geckolib4.entity', 'Yaratık, GeckoLib 4'],
-	['geckolib4.item', 'Eşya, GeckoLib 4'],
-	['geckolib4.block', 'Blok, GeckoLib 4'],
-	['geckolib4.armor', 'Zırh, GeckoLib 4'],
-	['vanilla_entity.1_20_1', 'Yaratık, düz Java 1.20.1'],
-	['vanilla_entity.1_21_1', 'Yaratık, düz Java 1.21.1'],
+	['', t('target.any')],
+	['java_block.1_20_1', t('target.block', { version: '1.20.1' })],
+	['java_block.1_21_1', t('target.block', { version: '1.21.1' })],
+	['geckolib4.entity', t('target.geoEntity')],
+	['geckolib4.item', t('target.geoItem')],
+	['geckolib4.block', t('target.geoBlock')],
+	['geckolib4.armor', t('target.geoArmor')],
+	['vanilla_entity.1_20_1', t('target.entity', { version: '1.20.1' })],
+	['vanilla_entity.1_21_1', t('target.entity', { version: '1.21.1' })],
 ];
 const urlOf = (file) => `/desk/refs/${encodeURIComponent(file)}`;
 const load = (url) => new Promise((resolve, reject) => {
 	const image = new Image();
 	image.onload = () => resolve(image);
-	image.onerror = () => reject(new Error('Resim açılamadı.'));
+	image.onerror = () => reject(new Error(t('mat.badPicture')));
 	image.src = url;
 });
 const clamp = (value) => Math.max(0, Math.min(1, value));
@@ -31,7 +32,7 @@ export class Mat {
 		this.stage = h('.stage');
 		this.notes = h('.marks');
 		this.brief = h('textarea.brief', {
-			placeholder: 'Ne yapılacak? Örnek: “Fotoğraftaki kılıcı yap, kabza pençesi abartılı olsun, elektrik efekti ekle.”',
+			placeholder: t('mat.brief'),
 			spellcheck: false,
 			oninput: () => {
 				clearTimeout(this.typing);
@@ -39,10 +40,10 @@ export class Mat {
 			},
 		});
 		this.order = h('input', { type: 'checkbox', onchange: () => quietly(ask('updateDesk', { inOrder: this.order.checked })) });
-		this.target = h('select', { 'aria-label': 'Hedef', onchange: () => quietly(ask('updateDesk', { target: this.target.value })) }, TARGETS.map(([value, name]) => h('option', { value }, name)));
-		this.node = h('section.mat', { 'aria-label': 'Referans masası' },
+		this.target = h('select', { 'aria-label': t('mat.target'), onchange: () => quietly(ask('updateDesk', { target: this.target.value })) }, TARGETS.map(([value, name]) => h('option', { value }, name)));
+		this.node = h('section.mat', { 'aria-label': t('mat.name') },
 			h('.mat-body', this.stage, h('.beside', this.notes, this.list)), this.files,
-			h('.task', h('label', h('span.label', 'Görev'), this.brief), this.target, h('label.check', this.order, 'Şekil, doku ve animasyonu sırayla onaylayacağım')));
+			h('.task', h('label', h('span.label', t('mat.task')), this.brief), this.target, h('label.check', this.order, t('mat.inOrder'))));
 		this.#drops();
 	}
 
@@ -65,7 +66,7 @@ export class Mat {
 			// One after another: they lie on the mat in the order they were given.
 			for (const file of files) {
 				try {
-					const added = await post(`/api/ref?name=${encodeURIComponent(file.name || 'pano.png')}`, file);
+					const added = await post(`/api/ref?name=${encodeURIComponent(file.name || 'pasted.png')}`, file);
 					this.wanted = added.id;
 				} catch (error) {
 					toast(error.message, true);
@@ -90,7 +91,7 @@ export class Mat {
 			refs.map((item) => h('button.ref', { class: item.id === this.open ? 'on' : '', title: item.name, onclick: () => ((this.open = item.id), this.render(this.desk)) },
 				item.kind === 'picture' ? h('img', { src: urlOf(item.file), alt: item.name }) : h('span.cube', '3D'),
 				item.marks.length ? h('span.count', String(item.marks.length)) : null)),
-			refs.length ? h('button.ref.add', { title: 'Referans ekle', onclick: () => this.files.click() }, '+') : null,
+			refs.length ? h('button.ref.add', { title: t('mat.add'), onclick: () => this.files.click() }, '+') : null,
 		]);
 		if (show(this.stage, [ref?.id], () => this.#stageOf(ref))) this.stage.onmount?.();
 		this.#drawMarks();
@@ -102,7 +103,7 @@ export class Mat {
 		this.viewer = null;
 		this.stage.onmount = null;
 		if (!ref) {
-			return h('button.empty', { onclick: () => this.files.click() }, h('strong', touch() ? 'Referans ekle' : 'Referansı buraya bırak'), h('span', touch() ? 'Fotoğraf çek ya da bir resim, sprite, 3D dosya seç.' : 'Resim, sprite ya da 3D dosya. Panodan da yapıştırabilirsin.'));
+			return h('button.empty', { onclick: () => this.files.click() }, h('strong', touch() ? t('mat.add') : t('mat.drop')), h('span', touch() ? t('mat.addAbout') : t('mat.dropAbout')));
 		}
 		this.layer = h('.layer');
 		const isModel = ref.kind === 'model';
@@ -113,8 +114,8 @@ export class Mat {
 		const switched = isModel || touch();
 		this.marking = !switched;
 		const bar = h('.stage-bar', h('span.name', { title: ref.name }, ref.name),
-			switched ? h('button.small', { onclick: (e) => ((this.marking = !this.marking), e.target.classList.toggle('on', this.marking), this.surface.classList.toggle('marking', this.marking)) }, 'İşaretle') : null,
-			h('button.small', { onclick: () => quietly(ask('removeReference', ref.id)) }, 'Kaldır'));
+			switched ? h('button.small', { onclick: (e) => ((this.marking = !this.marking), e.target.classList.toggle('on', this.marking), this.surface.classList.toggle('marking', this.marking)) }, t('mat.mark')) : null,
+			h('button.small', { onclick: () => quietly(ask('removeReference', ref.id)) }, t('mat.remove')));
 		this.surface.classList.toggle('marking', this.marking);
 		this.#drawable(ref, canvas);
 		this.stage.onmount = async () => {
@@ -134,7 +135,7 @@ export class Mat {
 					picture.classList.toggle('sprite', Math.max(picture.naturalWidth, picture.naturalHeight) <= 128);
 				}
 			} catch (error) {
-				toast(`${ref.name} açılamadı: ${error.message}`, true);
+				toast(t('mat.badFile', { name: ref.name, problem: error.message }), true);
 			}
 		};
 		return [bar, this.surface];
@@ -229,15 +230,15 @@ export class Mat {
 	}
 	#notesOf(ref) {
 		if (!ref) return null;
-		if (!ref.marks.length) return h('p.hint', ref.kind === 'model' || touch() ? '“İşaretle”yi aç, önemli yerin üstüne kutu çiz.' : 'Önemli yerin üstüne kutu çiz, yanına ne istediğini yaz.');
+		if (!ref.marks.length) return h('p.hint', ref.kind === 'model' || touch() ? t('mat.hintSwitch') : t('mat.hint'));
 		const rows = ref.marks.map((mark) => {
 			const input = h('input', {
-				value: mark.note, placeholder: 'Burada ne önemli?', spellcheck: false,
+				value: mark.note, placeholder: t('mat.note'), spellcheck: false,
 				onchange: () => quietly(this.#save(this.ref.marks.map((item) => (item.n === mark.n ? { ...item, note: input.value } : item)))),
 				onkeydown: (e) => e.key === 'Enter' && input.blur(),
 			});
 			if (this.focus === mark.n) setTimeout(() => input.focus(), 30);
-			return h('.mark-row', mark.eye ? h('button.tag', { title: 'Bu görünüme dön', onclick: () => this.viewer?.look(mark.eye) }, String(mark.n)) : h('span.tag', String(mark.n)), input, h('button.x', { title: 'İşareti sil', onclick: () => quietly(this.#save(this.ref.marks.filter((item) => item.n !== mark.n))) }, '×'));
+			return h('.mark-row', mark.eye ? h('button.tag', { title: t('mat.view'), onclick: () => this.viewer?.look(mark.eye) }, String(mark.n)) : h('span.tag', String(mark.n)), input, h('button.x', { title: t('mat.unmark'), onclick: () => quietly(this.#save(this.ref.marks.filter((item) => item.n !== mark.n))) }, '×'));
 		});
 		this.focus = null;
 		return rows;

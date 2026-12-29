@@ -20,6 +20,8 @@
 	});
 	for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(window, name, { value: storage, configurable: true });
 	// Not the first start, so nobody is counted and no welcome gets in the way.
+	// In the language of the desk, not in the browser's.
+	kept.set('settings', JSON.stringify({ language: { value: new URLSearchParams(location.search).get('l') || 'en' } }));
 	kept.set('startups', '10');
 	kept.set('welcomed_version', '5.2.4');
 	const open = IDBFactory.prototype.open;

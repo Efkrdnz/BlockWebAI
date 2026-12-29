@@ -6,7 +6,7 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 async function until(test, what, ms = 90000) {
 	const end = Date.now() + ms;
 	while (!test()) {
-		if (Date.now() > end) throw new Error(`Blockbench hazır olmadı: ${what}`);
+		if (Date.now() > end) throw new Error(`@view.notReady|${what}`);
 		await wait(40);
 	}
 }
@@ -165,7 +165,7 @@ async function plugins() {
 	} finally {
 		window.confirm = confirm;
 	}
-	await until(() => window.__bbmcp && Formats.geckolib_model, 'eklentiler', 20000);
+	await until(() => window.__bbmcp && Formats.geckolib_model, 'plugins', 20000);
 }
 
 async function start() {
@@ -178,7 +178,7 @@ async function start() {
 		calls.get(data.id)?.(data.result);
 		calls.delete(data.id);
 	});
-	await until(() => typeof BBPlugin === 'function' && typeof MediaPreview === 'object' && MediaPreview && Blockbench.setup_successful, 'arayüz');
+	await until(() => typeof BBPlugin === 'function' && typeof MediaPreview === 'object' && MediaPreview && Blockbench.setup_successful, 'interface');
 	await plugins();
 	dressUp();
 	for (const event of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(event, busy, { capture: true, passive: true });

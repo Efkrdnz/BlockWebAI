@@ -1,5 +1,6 @@
 // A clip as pictures, for places that have no Blockbench of their own.
 import { h } from './dom.js';
+import { t } from './lang.js';
 import { line } from './net.js';
 
 const FPS = 12;
@@ -52,7 +53,7 @@ export function player({ clips = [], flicker }, { playing, chosen, busy }, onpic
 	if (!clips.length && !flicker) return null;
 	const now = clips.find(({ uuid }) => uuid === (playing ?? chosen)) ?? clips[0];
 	return [
-		h('button.small', { class: playing != null ? 'on' : '', disabled: !!busy, 'aria-pressed': String(playing != null), onclick: () => onpick(playing != null ? null : now?.uuid ?? '') }, busy ? 'Hazırlanıyor…' : playing != null ? 'Durdur' : 'Oynat'),
-		clips.length > 1 ? h('select', { 'aria-label': 'Hareket', onchange: (e) => onpick(e.target.value) }, clips.map(({ uuid, name }) => h('option', { value: uuid, selected: uuid === now.uuid }, name))) : null,
+		h('button.small', { class: playing != null ? 'on' : '', disabled: !!busy, 'aria-pressed': String(playing != null), onclick: () => onpick(playing != null ? null : now?.uuid ?? '') }, busy ? t('motion.preparing') : playing != null ? t('motion.stop') : t('motion.play')),
+		clips.length > 1 ? h('select', { 'aria-label': t('motion.clip'), onchange: (e) => onpick(e.target.value) }, clips.map(({ uuid, name }) => h('option', { value: uuid, selected: uuid === now.uuid }, name))) : null,
 	];
 }

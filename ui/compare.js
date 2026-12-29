@@ -1,6 +1,7 @@
 // Results side by side, turned together.
 import { ask, h, narrow, quietly } from './dom.js';
 import { Film, player } from './film.js';
+import { t } from './lang.js';
 import { line } from './net.js';
 import { STAGES } from './place.js';
 
@@ -12,8 +13,8 @@ export class Compare {
 		this.at = 2;
 		this.pictures = {};
 		this.row = h('.compare-row');
-		this.slider = h('input', { type: 'range', min: 0, max: STEPS - 1, value: this.at, 'aria-label': 'Modelleri çevir', oninput: () => this.turn(Number(this.slider.value)) });
-		this.node = h('section.compare', this.row, h('.turner', (this.motion = h('.motion')), h('span', 'Çevir'), this.slider));
+		this.slider = h('input', { type: 'range', min: 0, max: STEPS - 1, value: this.at, 'aria-label': t('compare.turnAll'), oninput: () => this.turn(Number(this.slider.value)) });
+		this.node = h('section.compare', this.row, h('.turner', (this.motion = h('.motion')), h('span', t('compare.turn')), this.slider));
 		this.films = {};
 		this.row.addEventListener('pointerdown', (e) => {
 			if (e.target.closest('button, a')) return;
@@ -71,12 +72,12 @@ export class Compare {
 			const done = Object.keys(STAGES).filter((stage) => session.approved[stage]).map((stage) => STAGES[stage]);
 			const empty = !facts?.cubes && !last;
 			const still = !empty && !(blockbench === 'ready' && facts?.cubes);
-			this.images[slot] = h('img', { alt: `Oturum ${slot}`, draggable: false, ...(seen && { src: `/desk/oturum-${slot}/gecmis/${seen.picture}` }) });
+			this.images[slot] = h('img', { alt: `Oturum ${slot}`, draggable: false, ...(seen && { src: `/desk/session-${slot}/history/${seen.picture}` }) });
 			return h('figure', { class: `slot-${slot} ${desk.chosen === slot ? 'chosen' : ''}` },
-				empty ? h('p.hint', 'Bu oturumda henüz model yok.') : h('.shot', this.images[slot], still ? h('span.still', 'Çevirmek için bu oturumun Blockbench’i açık olmalı.') : null),
-				h('figcaption', h('span.letter', slot), h('.facts', h('strong', empty ? 'Boş' : `${last?.cubes ?? facts.cubes} küp`), h('span', done.length ? `Onaylı: ${done.join(', ')}` : 'Henüz onaylanan aşama yok')),
-					empty ? null : h('a.button', { href: `/api/model/${slot}`, download: '' }, 'İndir'),
-					empty ? null : h('button', { class: desk.chosen === slot ? 'on' : 'primary', onclick: () => quietly(ask('updateDesk', { chosen: desk.chosen === slot ? '' : slot }).then(() => this.workshop.mode === 'compare' && this.open(this.workshop.state.desk))) }, desk.chosen === slot ? 'Seçildi' : 'Bunu seç')));
+				empty ? h('p.hint', t('compare.empty')) : h('.shot', this.images[slot], still ? h('span.still', t('compare.still')) : null),
+				h('figcaption', h('span.letter', slot), h('.facts', h('strong', empty ? t('compare.nothing') : t('past.cubes', { n: last?.cubes ?? facts.cubes })), h('span', done.length ? t('compare.approved', { stages: { toString: () => done.join(', ') } }) : t('compare.notApproved'))),
+					empty ? null : h('a.button', { href: `/api/model/${slot}`, download: '' }, t('compare.download')),
+					empty ? null : h('button', { class: desk.chosen === slot ? 'on' : 'primary', onclick: () => quietly(ask('updateDesk', { chosen: desk.chosen === slot ? '' : slot }).then(() => this.workshop.mode === 'compare' && this.open(this.workshop.state.desk))) }, desk.chosen === slot ? t('compare.picked') : t('compare.pick'))));
 		}));
 		const yaws = Array.from({ length: STEPS }, (_, i) => (i * 360) / STEPS);
 		const size = narrow() ? 480 : 720;

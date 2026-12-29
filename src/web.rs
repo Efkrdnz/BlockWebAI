@@ -1,5 +1,6 @@
 //! The doors. Everything that comes in passes `guard` first: the right name in the address (so that no foreign site can
 //! point its own name here), the right origin (so that no foreign page can talk to us), and a cookie or a key.
+use crate::lang::t;
 use crate::{app::{App, Client, Open}, devices::Device, door, frame, mcp, util::{Answer, same, say}};
 use axum::{Json, Router, body::Bytes, extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}};
 use futures_util::{SinkExt, StreamExt};
@@ -45,8 +46,8 @@ impl Door {
 #[derive(Clone, Copy, PartialEq)]
 enum Name { Main, Session }
 
-fn text(status: StatusCode, words: &'static str) -> Response {
-    (status, words).into_response()
+fn text(status: StatusCode, words: impl Into<String>) -> Response {
+    (status, words.into()).into_response()
 }
 
 async fn guard(State(door): State<Door>, ConnectInfo(from): ConnectInfo<SocketAddr>, request: Request, next: Next) -> Response {
@@ -64,7 +65,7 @@ async fn guard(State(door): State<Door>, ConnectInfo(from): ConnectInfo<SocketAd
         Side::Network(ip) if bare == ip.to_string() => Some(Name::Main),
         _ => None,
     };
-    let (true, Some(name)) = (near, name) else { return text(StatusCode::MISDIRECTED_REQUEST, "Bu adres tanınmıyor.") };
+    let (true, Some(name)) = (near, name) else { return text(StatusCode::MISDIRECTED_REQUEST, t("error.address")) };
     let path = request.uri().path().to_string();
     let frames = path == "/ping" || path == "/frame" || path.starts_with("/bb/") || path.starts_with("/fs/");
     if name == Name::Session && !frames { return text(StatusCode::NOT_FOUND, "") }
@@ -73,7 +74,7 @@ async fn guard(State(door): State<Door>, ConnectInfo(from): ConnectInfo<SocketAd
     let program = path.starts_with("/mcp/") || path == "/again";
     let acts = request.method() != Method::GET || path == "/ws" || path == "/frame";
     let fits = if program { origin.is_none() && door.here() } else { origin.unwrap_or(!acts) || path == "/ping" };
-    if !fits { return text(StatusCode::FORBIDDEN, "Bu istek başka bir sayfadan geliyor.") }
+    if !fits { return text(StatusCode::FORBIDDEN, t("error.otherPage")) }
     let mut answer = next.run(request).await;
     let headers = answer.headers_mut();
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
@@ -88,7 +89,7 @@ struct Known(Device);
 impl FromRequestParts<Door> for Known {
     type Rejection = Response;
     async fn from_request_parts(parts: &mut Parts, door: &Door) -> Result<Self, Response> {
-        device(&parts.headers, door).map(Known).ok_or_else(|| text(StatusCode::UNAUTHORIZED, "Önce bağlanman gerekiyor."))
+        device(&parts.headers, door).map(Known).ok_or_else(|| text(StatusCode::UNAUTHORIZED, t("error.connectFirst")))
     }
 }
 fn device(headers: &HeaderMap, door: &Door) -> Option<Device> {
@@ -125,14 +126,14 @@ async fn blockbench(State(door): State<Door>, Path(name): Path<String>, headers:
 
 async fn me(State(door): State<Door>, headers: HeaderMap) -> Json<Value> {
     let device = device(&headers, &door);
-    Json(json!({ "in": device.is_some(), "local": door.here(), "name": device.map(|device| device.name) }))
+    Json(json!({ "in": device.is_some(), "local": door.here(), "language": crate::lang::code(), "name": device.map(|device| device.name) }))
 }
 #[derive(Deserialize)]
 struct Enter { key: String }
 async fn enter(State(door): State<Door>, Json(Enter { key }): Json<Enter>) -> Response {
     match door.here().then(|| door.app.devices.enter(&key)).flatten() {
         Some(cookie) => let_in(&cookie),
-        None => text(StatusCode::FORBIDDEN, "Bu pencerenin anahtarı eskimiş. BlockWebAI'ı simgesinden yeniden aç."),
+        None => text(StatusCode::FORBIDDEN, t("error.oldKey")),
     }
 }
 #[derive(Deserialize)]
@@ -164,7 +165,7 @@ async fn desk_file(State(door): State<Door>, _: Known, Path(address): Path<Strin
     let folder = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.folder.clone());
     let Some(data) = folder.and_then(|folder| std::fs::read(door::below(&folder, &address).ok()?).ok()) else { return StatusCode::NOT_FOUND.into_response() };
     // Named by a fresh number each, so they never change. Marked pictures do.
-    let keep = if address.contains("/gecmis/") { "private, max-age=86400" } else { "no-cache" };
+    let keep = if address.contains("/history/") { "private, max-age=86400" } else { "no-cache" };
     ([(header::CONTENT_TYPE, mime(&address)), (header::CACHE_CONTROL, keep), (header::CONTENT_SECURITY_POLICY, DROPPED)], data).into_response()
 }
 async fn model(State(door): State<Door>, _: Known, Path(slot): Path<String>) -> Response {
@@ -302,13 +303,13 @@ pub fn address(app: &App) -> Option<String> {
 pub async fn open_network(app: &Arc<App>) -> Answer<()> {
     close_network(app);
     let all = addresses();
-    if all.is_empty() { return Err("Bu bilgisayar bir ev ağına bağlı görünmüyor.".into()) }
+    if all.is_empty() { return Err(t("error.noNetwork")) }
     let mut trouble = None;
     for ip in all {
         let listener = match TcpListener::bind((ip, app.port)).await {
             Ok(listener) => listener,
             Err(error) => {
-                trouble = Some(say("Ağ açılamadı")(error));
+                trouble = Some(say(t("error.network"))(error));
                 continue;
             }
         };

@@ -29,7 +29,7 @@ pub fn step_aside() -> bool {
     // Written anew and not copied, so that the mark of a download does not go along.
     if place.contains("/AppTranslocation/") {
         let own = home.join("BlockWebAI/.program/blockwebai");
-        let fresh = own.with_extension("yeni");
+        let fresh = own.with_extension("new");
         let written = fs::read(&me).and_then(|data| {
             fs::create_dir_all(own.parent().unwrap())?;
             fs::write(&fresh, data)?;

@@ -1,4 +1,6 @@
 // The line to the program on the computer: one socket, answers by number, news by name.
+import { t } from './lang.js';
+
 const WAITS = [300, 800, 1500, 3000, 5000];
 
 export async function post(path, body) {
@@ -7,10 +9,10 @@ export async function post(path, body) {
 	try {
 		answer = await fetch(path, { method: 'POST', body: raw ? body : JSON.stringify(body), headers: { 'content-type': raw ? 'application/octet-stream' : 'application/json' } });
 	} catch {
-		throw new Error('Bilgisayardaki programa ulaşılamıyor.');
+		throw new Error(t('line.unreachable'));
 	}
 	const text = await answer.text();
-	if (!answer.ok) throw new Error(text || `İstek geri çevrildi (${answer.status}).`);
+	if (!answer.ok) throw new Error(text || t('line.refused', { status: answer.status }));
 	try {
 		return JSON.parse(text);
 	} catch {
@@ -69,7 +71,7 @@ class Line {
 		socket.onclose = async () => {
 			if (this.#socket !== socket || this.stopped) return;
 			this.open = false;
-			for (const { reject } of this.#waiting.values()) reject(new Error('Bağlantı koptu. Yeniden bağlanınca tekrar dene.'));
+			for (const { reject } of this.#waiting.values()) reject(new Error(t('line.cut')));
 			this.#waiting.clear();
 			this.ear.down();
 			// Turned away at the door, or nobody home?
@@ -84,7 +86,7 @@ class Line {
 		};
 	}
 	call(act, ...args) {
-		if (!this.open) return Promise.reject(new Error('Bağlantı yok. Yeniden bağlanınca tekrar dene.'));
+		if (!this.open) return Promise.reject(new Error(t('line.none')));
 		const id = this.#next++;
 		return new Promise((resolve, reject) => {
 			this.#waiting.set(id, { resolve, reject });

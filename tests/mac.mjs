@@ -9,7 +9,7 @@ import { Client } from './client.mjs';
 
 const [app, out] = process.argv.slice(2).map((path) => resolve(path));
 const home = join(homedir(), 'BlockWebAI');
-const note = join(home, '.program/acik.json');
+const note = join(home, '.program/running.json');
 mkdirSync(out, { recursive: true });
 const wait = (ms) => new Promise((done) => setTimeout(done, ms));
 const sh = (command) => { const { stdout, stderr } = spawnSync('/bin/bash', ['-c', command], { encoding: 'utf8' }); return `${stdout}${stderr}`.trim(); };
@@ -27,7 +27,7 @@ say(sh(`codesign --verify --strict "${app}" && echo fine`) === 'fine', 'the sign
 
 // The stand-in for an AI is the session's “terminal”: it gets the same way in as Claude Code does.
 mkdirSync(join(home, '.program'), { recursive: true });
-writeFileSync(join(home, '.program/ayarlar.json'), JSON.stringify({ shell: [process.execPath, resolve('tests/mac-ai.cjs')] }));
+writeFileSync(join(home, '.program/settings.json'), JSON.stringify({ shell: [process.execPath, resolve('tests/mac-ai.cjs')] }));
 
 doubleClick();
 say(await until(() => existsSync(note)), 'a double click starts the program');
@@ -63,7 +63,7 @@ for (const kind of ['claude', 'codex']) {
 	picture(`3-${kind}`);
 	const seen = await me.call('terminalScreen', 'B');
 	writeFileSync(join(out, `terminal-${kind}.txt`), seen);
-	say(!!text && !/kapandı|ended/.test(seen), `${kind} starts in the terminal`);
+	say(!!text && !/program ended/.test(seen), `${kind} starts in the terminal`);
 	await me.call('stopAi', 'B');
 	await until(async () => (await me.call('state')).desk.sessions[1].live.ai === 'off');
 }

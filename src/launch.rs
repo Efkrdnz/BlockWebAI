@@ -28,5 +28,5 @@ pub fn window(address: &str, tab: bool) {
             if started.is_ok() { return }
         }
     }
-    if open::that_detached(address).is_err() { println!("Bu adresi tarayıcında aç (iki dakika geçerli): {address}") }
+    if open::that_detached(address).is_err() { println!("{}", crate::lang::with("program.startHere", "address", address)) }
 }

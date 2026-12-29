@@ -1,6 +1,6 @@
 //! Starts the user's own Claude Code or Codex in a terminal, unchanged. Signing in happens in that program, the way its
 //! maker built it. This program never sees, asks for or stores an account.
-use crate::{app::App, session::Session, util::{Answer, save_private, say}};
+use crate::{app::App, lang::{self, t}, session::Session, util::{Answer, save_private, say}};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,7 +10,7 @@ use std::{collections::HashSet, env, ffi::OsString, io::{Read, Write}, path::{Pa
 const KEPT: usize = 200_000;
 /// A terminal's question for the place of the cursor.
 const WHERE: &str = "\x1b[6n";
-const START: &str = "Masadaki görevi desk_task ile oku ve başla.";
+const START: &str = "Read the task on the desk with desk_task and begin.";
 
 #[derive(Clone, Copy, Deserialize)]
 pub struct Size {
@@ -85,15 +85,15 @@ fn toml(value: &str) -> String {
 
 /// Program and arguments for one session. Its tools come from this same program, started as `blockwebai mcp`.
 pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilder> {
-    let me = env::current_exe().map_err(say("Programın yeri bulunamadı"))?;
+    let me = env::current_exe().map_err(say(t("error.programPlace")))?;
     let me = dunce::simplified(&me).to_string_lossy().into_owned();
     let door = [("BLOCKWEBAI_DOOR", format!("127.0.0.1:{}/mcp/{}", app.port, session.slot)), ("BLOCKWEBAI_KEY", session.key.clone())];
-    let program = |name: &str| find(name).ok_or_else(|| format!("{name} bu bilgisayarda bulunamadı."));
+    let program = |name: &str| find(name).ok_or_else(|| lang::with("error.aiMissing", "name", name));
     let mut command = match kind {
         "claude" => {
             let file = app.program.join(format!("mcp-{}.json", session.slot));
             let env: serde_json::Map<_, _> = door.iter().map(|(name, value)| (name.to_string(), json!(value))).collect();
-            save_private(&file, &json!({ "mcpServers": { "blockbench": { "command": me, "args": ["mcp"], "env": env } } }).to_string()).map_err(say("Bağlantı dosyası yazılamadı"))?;
+            save_private(&file, &json!({ "mcpServers": { "blockbench": { "command": me, "args": ["mcp"], "env": env } } }).to_string()).map_err(say(t("error.connectionFile")))?;
             let mut command = CommandBuilder::new(program("claude")?);
             // Only our server: another Blockbench server the user has set up would talk to a different window.
             command.args(["--mcp-config", &file.to_string_lossy(), "--strict-mcp-config", "--allowedTools", "mcp__blockbench", "--", START]);
@@ -116,7 +116,7 @@ pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilde
             command.env("BLOCKWEBAI", &me);
             command
         }
-        _ => return Err("Böyle bir program tanımıyorum.".into()),
+        _ => return Err(t("error.unknownAi")),
     };
     command.cwd(&session.folder);
     // Claude Code and Codex may need Node, which lies where only the terminal looks.
@@ -153,14 +153,14 @@ fn letters(rest: &mut Vec<u8>) -> String {
 }
 
 pub fn start(session: &Arc<Session>, command: CommandBuilder, size: Size, ended: impl FnOnce(u32) + Send + 'static) -> Answer<()> {
-    let trouble = "Program başlatılamadı";
+    let trouble = || t("error.aiStart");
     let mut terminal = session.terminal.lock().unwrap();
     if terminal.running() { return Ok(()) }
-    let pair = native_pty_system().openpty(size.into()).map_err(say(trouble))?;
-    let mut child = pair.slave.spawn_command(command).map_err(say(trouble))?;
+    let pair = native_pty_system().openpty(size.into()).map_err(say(trouble()))?;
+    let mut child = pair.slave.spawn_command(command).map_err(say(trouble()))?;
     drop(pair.slave);
-    let mut output = pair.master.try_clone_reader().map_err(say(trouble))?;
-    let input = pair.master.take_writer().map_err(say(trouble))?;
+    let mut output = pair.master.try_clone_reader().map_err(say(trouble()))?;
+    let input = pair.master.take_writer().map_err(say(trouble()))?;
     terminal.line = Some(Line { master: pair.master, input, killer: child.clone_killer() });
     terminal.screen.clear();
     session.app.push("terminal", json!({ "slot": session.slot, "clear": true }));

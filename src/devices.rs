@@ -1,6 +1,7 @@
 //! Who may come in. This computer's own windows get in with a key the program opens them with, others with a code that is
 //! shown here. What a device then carries is a cookie; on disk there is only its hash.
-use crate::util::{hash, now, random, same, save_private, secret, short};
+use crate::lang::t;
+use crate::util::{Answer, hash, now, random, same, save_private, secret, short};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{fs, path::PathBuf, sync::Mutex};
@@ -61,7 +62,7 @@ impl Devices {
             let oldest = inside.all.iter().filter(|device| device.local).min_by_key(|device| device.seen)?.id.clone();
             inside.all.retain(|device| device.id != oldest);
         }
-        Some(self.add(&mut inside, "Bu bilgisayar".into(), true))
+        Some(self.add(&mut inside, "@device.this".into(), true))
     }
     pub fn code(&self) -> (String, u64) {
         let code = format!("{:06}", u32::from_le_bytes(random()) % 1_000_000);
@@ -72,22 +73,22 @@ impl Devices {
     pub fn no_code(&self) {
         self.inside.lock().unwrap().code = None;
     }
-    pub fn pair(&self, code: &str, name: &str) -> Result<String, &'static str> {
+    pub fn pair(&self, code: &str, name: &str) -> Answer<String> {
         let mut inside = self.inside.lock().unwrap();
-        let open = inside.code.as_mut().filter(|open| open.until > now()).ok_or("Kodun süresi dolmuş. Bilgisayarda “Yeni kod”a bas.")?;
+        let open = inside.code.as_mut().filter(|open| open.until > now()).ok_or_else(|| t("error.codeOver"))?;
         if !same(&open.code, code) {
             open.tries += 1;
             if open.tries >= TRIES {
                 inside.code = None;
-                return Err("Beş kez yanlış girildi. Bilgisayarda “Yeni kod”a bas.");
+                return Err(t("error.codeFive"));
             }
-            return Err("Kod yanlış. Bilgisayardaki altı rakamı gir.");
+            return Err(t("error.codeWrong"));
         }
         // One code, one device.
         inside.code = None;
         let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
         let name = name.trim();
-        Ok(self.add(&mut inside, if name.is_empty() { "Adsız cihaz".into() } else { name.into() }, false))
+        Ok(self.add(&mut inside, if name.is_empty() { "@device.unnamed".into() } else { name.into() }, false))
     }
     fn add(&self, inside: &mut Inside, name: String, local: bool) -> String {
         let cookie = secret();

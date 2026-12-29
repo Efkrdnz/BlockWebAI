@@ -26,8 +26,8 @@ impl Frame {
         self.waiting.lock().unwrap().remove(&id);
         match result {
             Ok(Ok(answer)) => answer,
-            Ok(Err(_)) => Err("The connection to Blockbench was lost.".into()),
-            Err(_) => Err("Blockbench did not answer in time.".into()),
+            Ok(Err(_)) => Err(crate::lang::t("error.blockbenchLost")),
+            Err(_) => Err(crate::lang::t("error.blockbenchSlow")),
         }
     }
     pub fn close(&self) {

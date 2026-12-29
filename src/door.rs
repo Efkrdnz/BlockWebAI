@@ -1,4 +1,5 @@
 //! Files for the engine, which runs in the page and has no disk. Only inside the session's folder and the references.
+use crate::lang::t;
 use crate::util::Answer;
 use axum::{body::Bytes, http::StatusCode, response::{IntoResponse, Response}};
 use serde_json::json;
@@ -80,8 +81,8 @@ pub fn serve(what: &str, path: &str, to: Option<&str>, body: Bytes, roots: &[Pat
 /// A file of the open desk for the page, by its plain address below the desk's folder.
 pub fn below(folder: &Path, address: &str) -> Answer<PathBuf> {
     let parts: Vec<&str> = address.split('/').collect();
-    let known = matches!(parts[..], ["refs", _] | [_, "gecmis", _]) && parts.iter().all(|part| crate::store::plain_name(part));
-    if known { Ok(parts.iter().fold(folder.into(), |path: PathBuf, part| path.join(part))) } else { Err("Böyle bir dosya yok.".into()) }
+    let known = matches!(parts[..], ["refs", _] | [_, "history", _]) && parts.iter().all(|part| crate::store::plain_name(part));
+    if known { Ok(parts.iter().fold(folder.into(), |path: PathBuf, part| path.join(part))) } else { Err(t("error.noFile")) }
 }
 
 #[cfg(test)]
@@ -90,7 +91,7 @@ mod tests {
     #[test]
     fn stays_inside() {
         let base = dunce::canonicalize(std::env::temp_dir()).unwrap().join(format!("bwai-{}", crate::util::short()));
-        let (mine, other) = (base.join("oturum-A"), base.join("oturum-B"));
+        let (mine, other) = (base.join("session-A"), base.join("session-B"));
         fs::create_dir_all(&mine).unwrap();
         fs::create_dir_all(&other).unwrap();
         fs::write(other.join("x"), "x").unwrap();
@@ -98,7 +99,7 @@ mod tests {
         let at = |path: &Path| locate(path.to_str().unwrap(), &roots);
         assert_eq!(at(&mine.join("yeni/a.png")), Some(mine.join("yeni/a.png")));
         assert_eq!(at(&mine), Some(mine.clone()));
-        for bad in [other.join("x"), mine.join("../oturum-B/x"), base.join("oturum-A2"), PathBuf::from("oturum-A/x"), PathBuf::from("/etc/passwd")] { assert_eq!(at(&bad), None, "{bad:?}") }
+        for bad in [other.join("x"), mine.join("../session-B/x"), base.join("session-A2"), PathBuf::from("session-A/x"), PathBuf::from("/etc/passwd")] { assert_eq!(at(&bad), None, "{bad:?}") }
         #[cfg(unix)]
         {
             std::os::unix::fs::symlink(&other, mine.join("yol")).unwrap();
@@ -106,7 +107,7 @@ mod tests {
             std::os::unix::fs::symlink(other.join("yok"), mine.join("bos")).unwrap();
             assert_eq!(at(&mine.join("bos")), None);
         }
-        assert!(below(&base, "refs/a.png").is_ok() && below(&base, "oturum-A/gecmis/0001.png").is_ok());
+        assert!(below(&base, "refs/a.png").is_ok() && below(&base, "session-A/history/0001.png").is_ok());
         for bad in ["desk.json", "refs/../desk.json", "refs/.x", "a/b/c", "refs", ""] { assert!(below(&base, bad).is_err(), "{bad}") }
         fs::remove_dir_all(base).unwrap();
     }

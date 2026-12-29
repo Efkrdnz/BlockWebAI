@@ -1,5 +1,5 @@
 //! The whole program: the open desk, its sessions, the windows that look at it, and everything they may ask for.
-use crate::{ai::{self, Size}, devices::{Device, Devices}, session::{HostName, Session, writers}, store::{Desk, SLOTS, Work}, util::{Answer, save, say, short}, web};
+use crate::{ai::{self, Size}, devices::{Device, Devices}, lang::{self, t}, session::{HostName, Session, writers}, store::{Desk, SLOTS, Work}, util::{Answer, save, say, short}, web};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::PathBuf, sync::{Arc, Mutex}};
@@ -10,6 +10,8 @@ use tokio::sync::{Notify, mpsc::UnboundedSender};
 struct Settings {
     /// Other devices in the home network may knock.
     network: bool,
+    /// What a person reads. Empty: nobody has chosen yet.
+    language: String,
     /// What “Terminal” starts, program and arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
     shell: Option<Vec<String>>,
@@ -44,19 +46,20 @@ pub struct App {
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, n: usize) -> Answer<T> {
-    serde_json::from_value(args[n].clone()).map_err(|_| "Eksik ya da yanlış bilgi geldi.".into())
+    serde_json::from_value(args[n].clone()).map_err(|_| t("error.badInput"))
 }
 
 impl App {
     pub fn new(home: PathBuf, port: u16) -> Answer<Arc<App>> {
         let program = home.join(".program");
-        fs::create_dir_all(home.join("masalar")).map_err(say("Klasör açılamadı"))?;
-        fs::create_dir_all(&program).map_err(say("Klasör açılamadı"))?;
-        let settings = fs::read(program.join("ayarlar.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        fs::create_dir_all(home.join("desks")).map_err(say(t("error.folder")))?;
+        fs::create_dir_all(&program).map_err(say(t("error.folder")))?;
+        let settings: Settings = fs::read(program.join("settings.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        lang::choose(&settings.language);
         let tools: Value = serde_json::from_slice(web::file("tools.json").expect("built in").1).expect("made by our own build");
         let writers = writers(&tools["tools"]);
         Ok(Arc::new(App {
-            devices: Devices::open(program.join("cihazlar.json")), home, program, port, secret: crate::util::secret(), settings: Mutex::new(settings), clients: Mutex::default(),
+            devices: Devices::open(program.join("devices.json")), home, program, port, secret: crate::util::secret(), settings: Mutex::new(settings), clients: Mutex::default(),
             desk: Mutex::new(None), sessions: Mutex::default(), network: Mutex::default(), tools, writers, quit: Notify::new(), moving: Default::default(),
         }))
     }
@@ -67,7 +70,7 @@ impl App {
     fn change_settings(&self, change: impl FnOnce(&mut Settings)) {
         let mut settings = self.settings.lock().unwrap();
         change(&mut settings);
-        let _ = save(&self.program.join("ayarlar.json"), serde_json::to_vec_pretty(&*settings).unwrap());
+        let _ = save(&self.program.join("settings.json"), serde_json::to_vec_pretty(&*settings).unwrap());
     }
     pub fn wants_network(&self) -> bool {
         self.settings.lock().unwrap().network
@@ -96,6 +99,7 @@ impl App {
         json!({
             "blockbench": { "version": env!("BLOCKBENCH") },
             "version": env!("CARGO_PKG_VERSION"),
+            "language": lang::code(),
             "home": self.home.to_string_lossy(),
             "programs": ai::programs(self),
             "desks": Desk::list(&self.home),
@@ -111,7 +115,7 @@ impl App {
     // ---- desks
 
     fn at(&self, slot: &str) -> Answer<Arc<Session>> {
-        self.sessions.lock().unwrap().get(slot).cloned().ok_or_else(|| format!("Oturum {slot} açık değil."))
+        self.sessions.lock().unwrap().get(slot).cloned().ok_or_else(|| lang::with("error.sessionClosed", "slot", slot))
     }
     async fn open_desk(self: &Arc<Self>, find: impl FnOnce(&App) -> Answer<Desk>) -> Answer<()> {
         let _one = self.moving.lock().await;
@@ -136,7 +140,7 @@ impl App {
         self.refresh();
     }
     fn with_desk<T>(&self, run: impl FnOnce(&mut Desk) -> Answer<T>) -> Answer<T> {
-        let result = run(self.desk.lock().unwrap().as_mut().ok_or("Açık masa yok.")?)?;
+        let result = run(self.desk.lock().unwrap().as_mut().ok_or_else(|| t("error.noDesk"))?)?;
         self.refresh();
         Ok(result)
     }
@@ -159,7 +163,7 @@ impl App {
 
     pub async fn act(self: &Arc<Self>, page: &str, device: &Device, act: &str, args: &Value) -> Answer {
         const HERE: [&str; 7] = ["openFolder", "network", "pairing", "devices", "allow", "forget", "quit"];
-        if HERE.contains(&act) && !device.local { return Err("Bu yalnızca bilgisayarın kendisinde yapılabilir.".into()) }
+        if HERE.contains(&act) && !device.local { return Err(t("error.onlyHere")) }
         let slot = args[0].as_str().unwrap_or("");
         match act {
             "state" => return Ok(self.state()),
@@ -182,14 +186,14 @@ impl App {
                 if let Some(in_order) = change["inOrder"].as_bool() { data.in_order = in_order }
                 desk.save()
             })?,
-            "setMarks" => self.with_desk(|desk| desk.set_marks(slot, args[1].as_object().ok_or("İşaretler okunamadı.")?))?,
+            "setMarks" => self.with_desk(|desk| desk.set_marks(slot, args[1].as_object().ok_or_else(|| t("error.marksRead"))?))?,
             "removeReference" => self.with_desk(|desk| desk.remove_reference(slot))?,
             "addSession" => {
                 let _one = self.moving.lock().await;
                 let session = {
                     let mut desk = self.desk.lock().unwrap();
-                    let desk = desk.as_mut().ok_or("Açık masa yok.")?;
-                    let slot = SLOTS.into_iter().find(|slot| !desk.data.sessions.iter().any(|work| work.slot == *slot)).ok_or("En fazla üç oturum yan yana sığıyor.")?;
+                    let desk = desk.as_mut().ok_or_else(|| t("error.noDesk"))?;
+                    let slot = SLOTS.into_iter().find(|slot| !desk.data.sessions.iter().any(|work| work.slot == *slot)).ok_or_else(|| t("error.threeSessions"))?;
                     desk.data.sessions.push(Work::new(slot));
                     desk.save()?;
                     Session::open(self, desk, slot)?
@@ -204,13 +208,13 @@ impl App {
             }
             "startAi" => {
                 let kind: String = arg(args, 1)?;
-                if kind == "custom" && !device.types { return Err("Terminal yalnızca bilgisayarın kendisinde açılabilir.".into()) }
+                if kind == "custom" && !device.types { return Err(t("error.terminalHere")) }
                 self.at(slot)?.start_ai(&kind, arg::<Size>(args, 2)?)?;
             }
             "stopAi" => self.at(slot)?.terminal.lock().unwrap().stop(),
             "terminalInput" => {
                 // Read anew each time: the permission can be taken back while the window is open.
-                if !self.devices.get(&device.id).is_some_and(|device| device.types) { return Err("Bu cihaz terminale yazamaz. İzni bilgisayardaki “Telefon bağla” ekranından verebilirsin.".into()) }
+                if !self.devices.get(&device.id).is_some_and(|device| device.types) { return Err(t("error.mayNotType")) }
                 self.at(slot)?.terminal.lock().unwrap().write(arg::<String>(args, 1)?.as_bytes());
             }
             "terminalSize" => self.at(slot)?.terminal.lock().unwrap().resize(arg(args, 1)?),
@@ -219,8 +223,8 @@ impl App {
                 let text = text.trim();
                 // In Claude Code a line that starts so is a command, not a message.
                 let may = self.devices.get(&device.id).is_some_and(|device| device.types);
-                if !may && text.starts_with(['!', '/', '#']) { return Err("Bu cihazdan komut gönderilemez, yalnızca mesaj yazılabilir.".into()) }
-                if text.is_empty() { return Err("Mesaj boş.".into()) }
+                if !may && text.starts_with(['!', '/', '#']) { return Err(t("error.noCommands")) }
+                if text.is_empty() { return Err(t("error.emptyMessage")) }
                 return Ok(self.at(slot)?.message(text, args[2]["withSelection"] == true)?.into());
             }
             "decide" => self.at(slot)?.decide(args[1]["approve"] == true, args[1]["text"].as_str().unwrap_or("")).await?,
@@ -247,7 +251,12 @@ impl App {
                     Some(slot) => self.at(slot)?.folder.clone(),
                     None => self.desk.lock().unwrap().as_ref().map_or(self.home.clone(), |desk| desk.folder.clone()),
                 };
-                open::that_detached(folder).map_err(say("Klasör açılamadı"))?;
+                open::that_detached(folder).map_err(say(t("error.folder")))?;
+            }
+            "language" => {
+                if !lang::choose(slot) { return Err(t("error.unknownLanguage")) }
+                self.change_settings(|settings| settings.language = slot.into());
+                self.refresh();
             }
             "network" => {
                 let on: bool = arg(args, 0)?;
@@ -256,9 +265,9 @@ impl App {
                 self.refresh();
             }
             "pairing" => {
-                let address = web::address(self).ok_or("Ağ kapalı.")?;
+                let address = web::address(self).ok_or_else(|| t("error.networkOff"))?;
                 let (code, until) = self.devices.code();
-                let picture = qrcode::QrCode::new(format!("{address}/#esle={code}")).map_err(say("Kare kod çizilemedi"))?;
+                let picture = qrcode::QrCode::new(format!("{address}/#pair={code}")).map_err(say(t("error.qr")))?;
                 let svg = picture.render::<qrcode::render::svg::Color>().min_dimensions(220, 220).build();
                 return Ok(json!({ "code": code, "address": address, "svg": svg, "until": until }));
             }
@@ -275,7 +284,7 @@ impl App {
                 self.refresh();
             }
             "quit" => self.quit.notify_one(),
-            _ => return Err("Bilinmeyen istek.".into()),
+            _ => return Err(t("error.unknownRequest")),
         }
         Ok(Value::Null)
     }

@@ -1,5 +1,5 @@
 //! Desks on disk. Everything is plain files in the user's folder: references, models, history.
-use crate::util::{Answer, from_url, now, save, say, short};
+use crate::{lang::t, util::{Answer, from_url, now, save, say, short}};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
@@ -31,7 +31,7 @@ fn slug(name: &str) -> String {
         if out.len() >= 40 { break }
     }
     let out = out.trim_matches('-');
-    if out.is_empty() { "masa".into() } else { out.into() }
+    if out.is_empty() { "desk".into() } else { out.into() }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -140,25 +140,25 @@ pub fn plain_name(name: &str) -> bool {
 impl Desk {
     pub fn create(home: &Path, name: &str) -> Answer<Desk> {
         let name = name.trim();
-        if name.is_empty() { return Err("Masanın bir adı olmalı.".into()) }
+        if name.is_empty() { return Err(t("error.deskName")) }
         let id = format!("{}-{}", slug(name), short());
-        let folder = home.join("masalar").join(&id);
-        fs::create_dir_all(folder.join("refs")).map_err(say("Masa kurulamadı"))?;
+        let folder = home.join("desks").join(&id);
+        fs::create_dir_all(folder.join("refs")).map_err(say(t("error.deskCreate")))?;
         let mut desk = Desk { folder, data: DeskData { v: 1, id, name: name.into(), brief: String::new(), target: String::new(), in_order: true, created: now(), changed: 0, refs: vec![], chosen: String::new(), sessions: vec![Work::new("A"), Work::new("B")] } };
         desk.save()?;
         Ok(desk)
     }
     pub fn open(home: &Path, id: &str) -> Answer<Desk> {
-        if !plain_name(id) { return Err("Böyle bir masa yok.".into()) }
-        let folder = home.join("masalar").join(id);
-        let text = fs::read_to_string(folder.join("desk.json")).map_err(|_| "Böyle bir masa yok.".to_string())?;
-        let mut data: DeskData = serde_json::from_str(&text).map_err(say("Masanın dosyası okunamadı"))?;
+        if !plain_name(id) { return Err(t("error.deskMissing")) }
+        let folder = home.join("desks").join(id);
+        let text = fs::read_to_string(folder.join("desk.json")).map_err(|_| t("error.deskMissing"))?;
+        let mut data: DeskData = serde_json::from_str(&text).map_err(say(t("error.deskRead")))?;
         data.sessions.retain(|work| SLOTS.contains(&work.slot.as_str()));
-        fs::create_dir_all(folder.join("refs")).map_err(say("Masa açılamadı"))?;
+        fs::create_dir_all(folder.join("refs")).map_err(say(t("error.deskOpen")))?;
         Ok(Desk { folder, data })
     }
     pub fn list(home: &Path) -> Vec<Value> {
-        let mut desks: Vec<Value> = fs::read_dir(home.join("masalar")).into_iter().flatten().flatten().filter_map(|entry| {
+        let mut desks: Vec<Value> = fs::read_dir(home.join("desks")).into_iter().flatten().flatten().filter_map(|entry| {
             let data: DeskData = serde_json::from_str(&fs::read_to_string(entry.path().join("desk.json")).ok()?).ok()?;
             Some(serde_json::json!({ "id": entry.file_name().to_str()?, "name": data.name, "created": data.created, "changed": data.changed.max(data.created), "refs": data.refs.len(), "chosen": data.chosen }))
         }).collect();
@@ -167,7 +167,7 @@ impl Desk {
     }
     pub fn save(&mut self) -> Answer<()> {
         self.data.changed = now();
-        save(&self.folder.join("desk.json"), serde_json::to_string_pretty(&self.data).unwrap()).map_err(say("Masa kaydedilemedi"))
+        save(&self.folder.join("desk.json"), serde_json::to_string_pretty(&self.data).unwrap()).map_err(say(t("error.deskSave")))
     }
     pub fn refs(&self) -> PathBuf {
         self.folder.join("refs")
@@ -180,11 +180,11 @@ impl Desk {
         let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));
         let extension = extension.to_lowercase();
         let kind = if PICTURES.contains(&extension.as_str()) { "picture" } else if MODELS.contains(&extension.as_str()) { "model" } else {
-            return Err(format!("{name}: bu dosya türünü masaya koyamıyorum. Resim (png, jpg, webp, gif, svg) ya da 3D dosya (glb, gltf, obj, fbx, stl, ply) olmalı."));
+            return Err(crate::lang::with("error.fileKind", "name", name));
         };
         let id = short();
         let file = format!("{id}-{}.{extension}", slug(stem));
-        fs::write(self.refs().join(&file), bytes).map_err(say("Dosya kaydedilemedi"))?;
+        fs::write(self.refs().join(&file), bytes).map_err(say(t("error.fileSave")))?;
         let reference = Reference { id, name: name.into(), file, kind: kind.into(), marks: vec![], size: None, sheet: None };
         self.data.refs.push(reference.clone());
         self.save()?;
@@ -193,17 +193,17 @@ impl Desk {
     /// Marks come with the pictures the page drew of them, because only the page can read every picture format.
     pub fn set_marks(&mut self, id: &str, input: &Map<String, Value>) -> Answer<()> {
         let folder = self.refs();
-        let reference = self.data.refs.iter_mut().find(|item| item.id == id).ok_or("Bu referans masada değil.")?;
-        let mut marks: Vec<Mark> = serde_json::from_value(input.get("marks").cloned().unwrap_or_default()).map_err(say("İşaretler okunamadı"))?;
+        let reference = self.data.refs.iter_mut().find(|item| item.id == id).ok_or_else(|| t("error.noReference"))?;
+        let mut marks: Vec<Mark> = serde_json::from_value(input.get("marks").cloned().unwrap_or_default()).map_err(say(t("error.marksRead")))?;
         marks.truncate(40);
         for mark in &mut marks {
             for (word, picture) in [("crop", &mut mark.crop), ("view", &mut mark.view)] {
                 let Some(data) = picture else { continue };
                 let file = format!("{id}.{word}{}.png", mark.n);
                 match from_url(data) {
-                    Some(bytes) => fs::write(folder.join(&file), bytes).map_err(say("İşaret kaydedilemedi"))?,
+                    Some(bytes) => fs::write(folder.join(&file), bytes).map_err(say(t("error.markSave")))?,
                     None if *data == file => {}
-                    None => return Err("İşaretin resmi okunamadı.".into()),
+                    None => return Err(t("error.markPicture")),
                 }
                 *data = file;
             }
@@ -212,8 +212,8 @@ impl Desk {
         reference.size = input.get("size").and_then(|size| serde_json::from_value(size.clone()).ok());
         reference.sheet = match input.get("sheet").and_then(Value::as_str).and_then(from_url) {
             Some(bytes) => {
-                let file = format!("{id}.isaretli.png");
-                fs::write(folder.join(&file), bytes).map_err(say("İşaretli resim kaydedilemedi"))?;
+                let file = format!("{id}.marked.png");
+                fs::write(folder.join(&file), bytes).map_err(say(t("error.markSave")))?;
                 Some(file)
             }
             None => None,
@@ -221,7 +221,7 @@ impl Desk {
         self.save()
     }
     pub fn remove_reference(&mut self, id: &str) -> Answer<()> {
-        let at = self.data.refs.iter().position(|item| item.id == id).ok_or("Bu referans masada değil.")?;
+        let at = self.data.refs.iter().position(|item| item.id == id).ok_or_else(|| t("error.noReference"))?;
         let gone = self.data.refs.remove(at);
         let pictures = gone.marks.into_iter().flat_map(|mark| [mark.crop, mark.view]).flatten();
         for file in pictures.chain(gone.sheet).chain([gone.file]).filter(|file| plain_name(file)) {
@@ -267,15 +267,15 @@ pub struct History {
 }
 impl History {
     pub fn open(folder: PathBuf) -> Answer<History> {
-        fs::create_dir_all(&folder).map_err(say("Geçmiş klasörü açılamadı"))?;
-        let entries = fs::read(folder.join("liste.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        fs::create_dir_all(&folder).map_err(say(t("error.historyFolder")))?;
+        let entries = fs::read(folder.join("list.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
         Ok(History { folder, entries })
     }
     pub fn add(&mut self, mut entry: Entry, content: &str, picture: Option<Vec<u8>>) -> Answer<Entry> {
         entry.n = self.entries.last().map_or(0, |last| last.n) + 1;
         entry.at = now();
         entry.file = format!("{:04}.bbmodel", entry.n);
-        fs::write(self.folder.join(&entry.file), content).map_err(say("Sürüm kaydedilemedi"))?;
+        fs::write(self.folder.join(&entry.file), content).map_err(say(t("error.versionSave")))?;
         if let Some(bytes) = picture {
             let name = format!("{:04}.png", entry.n);
             entry.picture = fs::write(self.folder.join(&name), bytes).ok().map(|_| name);
@@ -296,11 +296,11 @@ impl History {
         Ok(entry)
     }
     pub fn save(&self) -> Answer<()> {
-        save(&self.folder.join("liste.json"), serde_json::to_vec(&self.entries).unwrap()).map_err(say("Geçmiş kaydedilemedi"))
+        save(&self.folder.join("list.json"), serde_json::to_vec(&self.entries).unwrap()).map_err(say(t("error.historySave")))
     }
     pub fn get(&self, n: u32) -> Answer<(Entry, String)> {
-        let entry = self.entries.iter().find(|item| item.n == n && plain_name(&item.file)).ok_or("Bu sürüm artık yok.")?;
-        let content = fs::read_to_string(self.folder.join(&entry.file)).map_err(say("Sürüm okunamadı"))?;
+        let entry = self.entries.iter().find(|item| item.n == n && plain_name(&item.file)).ok_or_else(|| t("error.versionGone"))?;
+        let content = fs::read_to_string(self.folder.join(&entry.file)).map_err(say(t("error.versionRead")))?;
         Ok((entry.clone(), content))
     }
 }
@@ -313,7 +313,7 @@ mod tests {
     fn names_become_folders() {
         assert_eq!(slug("Mor Kılıç!"), "mor-kilic");
         assert_eq!(slug("ŞİMŞEK  ğüöç"), "simsek-guoc");
-        assert_eq!(slug("../.."), "masa");
+        assert_eq!(slug("../.."), "desk");
     }
     #[test]
     fn only_plain_names_are_files() {
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(again.data.refs[0].marks[0].note, "kabza");
         again.remove_reference(&reference.id).unwrap();
         assert_eq!(fs::read_dir(again.refs()).unwrap().count(), 0);
-        assert!(Desk::open(&home, "../masalar").is_err());
+        assert!(Desk::open(&home, "../desks").is_err());
         fs::remove_dir_all(home).unwrap();
     }
     #[test]

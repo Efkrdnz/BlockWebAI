@@ -1,6 +1,7 @@
 // What one session shows of its model: Blockbench itself, when it runs in this window, or a live picture of it.
 import { ask, h, narrow, quietly, show } from './dom.js';
 import { Film, player } from './film.js';
+import { language, said, t } from './lang.js';
 import { line } from './net.js';
 
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
@@ -23,7 +24,7 @@ export class View {
 		this.yaw = 35;
 		this.pitch = 20;
 		this.word = h('p.word');
-		this.picture = h('img.mirror', { alt: `Oturum ${slot}, canlı görüntü`, draggable: false });
+		this.picture = h('img.mirror', { alt: t('view.live', { slot }), draggable: false });
 		this.corner = h('.corner');
 		this.motion = h('.motion');
 		this.film = new Film(slot, (url) => {
@@ -52,7 +53,8 @@ export class View {
 			this.#drop();
 			this.key = key;
 			this.origin = origin;
-			this.frame = h('iframe', { title: `Blockbench, oturum ${this.slot}`, src: `${origin}/bb/index.html?s=${this.slot}`, allow: 'clipboard-read; clipboard-write; fullscreen' });
+			this.spoken = language();
+			this.frame = h('iframe', { title: t('view.frame', { slot: this.slot }), src: `${origin}/bb/index.html?s=${this.slot}&l=${language()}`, allow: 'clipboard-read; clipboard-write; fullscreen' });
 			this.node.prepend(this.frame);
 			// The program closes it on its own when somebody else takes over. That one gets it back afterwards.
 			this.lent = false;
@@ -121,7 +123,7 @@ export class View {
 			this.lent = true;
 		} else if (data.desk === 'failed') {
 			this.#drop();
-			this.problem = data.problem || 'Blockbench açılamadı.';
+			this.problem = data.problem || '@view.failedPlain';
 		}
 		this.changed();
 	}
@@ -149,18 +151,20 @@ export class View {
 		const problem = this.problem ?? (blockbench === 'failed' ? live.problem : null);
 		if (!here && !mirrored) {
 			this.drawn = null;
-			const url = old ? `/desk/oturum-${this.slot}/gecmis/${old.picture}` : '';
+			const url = old ? `/desk/session-${this.slot}/history/${old.picture}` : '';
 			if (this.picture.getAttribute('src') !== url) url ? (this.picture.src = url) : this.picture.removeAttribute('src');
 		}
 		this.picture.hidden = here || !this.picture.getAttribute('src');
 		show(this.word, [here, ready, problem, mirrored, !!old, !!host, blockbench], () => {
-			if (here) return ready ? null : 'Blockbench açılıyor…';
-			if (problem) return [`Blockbench açılamadı. ${problem}`];
+			if (here) return ready ? null : t('view.opening');
+			if (problem) return [t('view.failed', { problem: said(problem) })];
 			if (mirrored) return null;
-			if (host) return ready ? 'Henüz model yok.' : 'Blockbench açılıyor…';
-			return old ? null : 'Blockbench hiçbir yerde açık değil.';
+			if (host) return ready ? t('view.noModel') : t('view.opening');
+			return old ? null : t('view.nowhere');
 		});
 		this.word.hidden = !this.word.childNodes.length;
+		// Blockbench only learns its language when it opens. Not while an AI is at work in it.
+		if (here && ready && this.spoken !== language() && live.ai === 'off') quietly(this.claim());
 		// A film shows the model as it was. When that changes, the pictures start anew.
 		const version = JSON.stringify([facts?.uuid, facts?.rev, stage]);
 		if (this.filming != null && (!mirrored || !visible || version !== this.filmed)) {
@@ -178,11 +182,11 @@ export class View {
 			: null));
 		this.#present();
 		show(this.corner, [here, local, problem, host?.name, line.pages.has(host?.page), ready], () => {
-			if (here) return local ? null : h('button.small', { onclick: () => this.giveBack() }, "Blockbench'i bırak");
+			if (here) return local ? null : h('button.small', { onclick: () => this.giveBack() }, t('view.release'));
 			const elsewhere = host && !line.pages.has(host.page) ? host.name : null;
 			return [
-				elsewhere ? h('span', `${elsewhere} üzerinde açık`) : null,
-				h('button.small', { onclick: () => quietly(this.claim()) }, problem ? 'Yeniden dene' : "Blockbench'i burada aç"),
+				elsewhere ? h('span', t('view.elsewhere', { device: said(elsewhere) })) : null,
+				h('button.small', { onclick: () => quietly(this.claim()) }, problem ? t('view.retry') : t('view.openHere')),
 			];
 		});
 		this.look();

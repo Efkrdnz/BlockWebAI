@@ -6,6 +6,7 @@ mod app;
 mod devices;
 mod door;
 mod frame;
+mod lang;
 mod launch;
 mod mac;
 mod mcp;
@@ -66,7 +67,7 @@ async fn told_to_end() {
 
 async fn run(args: &[String]) -> i32 {
     let home = env::var_os("BLOCKWEBAI_HOME").map(PathBuf::from).unwrap_or_else(|| folder().join("BlockWebAI"));
-    let note = home.join(".program/acik.json");
+    let note = home.join(".program/running.json");
     // Running already? Then this start only opens a window.
     if let Some(open) = fs::read(&note).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()) {
         let host = format!("127.0.0.1:{}", open["port"]);
@@ -84,7 +85,7 @@ async fn run(args: &[String]) -> i32 {
         }
     }
     let Some(listener) = listener else {
-        eprintln!("No free port on this computer.");
+        eprintln!("{}", lang::t("program.noPort"));
         return 1;
     };
     let port = listener.local_addr().map(|address| address.port()).unwrap_or(wanted);

@@ -51,6 +51,6 @@ pub fn save_private(path: &Path, data: &str) -> io::Result<()> {
     #[cfg(not(unix))]
     fs::write(path, data)
 }
-pub fn say<E: std::fmt::Display>(what: &'static str) -> impl Fn(E) -> String {
+pub fn say<E: std::fmt::Display>(what: String) -> impl Fn(E) -> String {
     move |error| format!("{what}: {error}")
 }

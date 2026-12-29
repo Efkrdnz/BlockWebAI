@@ -51,7 +51,7 @@ textarea { resize: none; }
 .lost { position: fixed; z-index: 5; top: calc(env(safe-area-inset-top) + 8px); left: 50%; translate: -50%; background: var(--tape); color: var(--ink); font-weight: 600; font-size: 12px; padding: 5px 12px; border-radius: 6px; white-space: nowrap; }
 .bar { display: flex; align-items: center; gap: 14px; min-height: 44px; min-width: 0; padding: env(safe-area-inset-top) calc(12px + env(safe-area-inset-right)) 0 calc(12px + env(safe-area-inset-left)); border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { border: 0; background: none; padding: 4px 0; font-weight: 700; font-stretch: 118%; font-size: 14px; }
-.desk-name { width: 240px; background: none; border-color: transparent; }
+.desk-name { width: 240px; text-overflow: ellipsis; background: none; border-color: transparent; }
 .desk-name:hover { border-color: var(--line); }
 .switch { display: flex; border: 1px solid var(--line); border-radius: 6px; padding: 2px; margin: 0 auto; }
 .switch button { border: 0; background: none; padding: 4px 16px; }
@@ -75,6 +75,7 @@ textarea { resize: none; }
 .desks span, .foot { color: var(--dim); }
 .foot { margin: 24px 0 0; font-size: 12px; overflow-wrap: anywhere; display: flex; gap: 16px; align-items: end; justify-content: space-between; }
 .foot p { margin: 0; }
+.foot .row { margin-left: auto; flex: none; }
 
 .desk { display: grid; grid-template: minmax(0, 1fr) / 336px minmax(0, 1fr); min-height: 0; }
 /* Both lie in the same place. A Blockbench that is not looked at stays laid out, or it would stop drawing for the pictures. */
@@ -159,7 +160,7 @@ button.tag:hover { background: #ffe08a; }
 .corner { position: absolute; right: 8px; bottom: 8px; display: flex; gap: 10px; align-items: center; font-size: 12px; }
 .corner button { background: #15181dd9; }
 .motion { display: flex; gap: 6px; align-items: center; }
-.motion select { font: inherit; font-size: 12px; padding: 4px 6px; max-width: 160px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); }
+.motion select, .languages { font: inherit; font-size: 12px; padding: 4px 6px; max-width: 160px; border: 1px solid var(--line); border-radius: 5px; background: var(--panel); color: var(--text); }
 .hole .motion { position: absolute; left: 8px; bottom: 8px; }
 /* Above the line at the bottom of Blockbench. */
 .hole.here .motion { bottom: calc(34px * var(--shrink, 1)); }

@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import WebSocket from 'ws';
 
-export const opened = (home) => JSON.parse(readFileSync(join(home, '.program/acik.json'), 'utf8'));
+export const opened = (home) => JSON.parse(readFileSync(join(home, '.program/running.json'), 'utf8'));
 
 export class Client {
 	/** On this computer, the way a second start of the program gets in. */

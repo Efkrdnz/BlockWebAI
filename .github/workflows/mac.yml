@@ -3,17 +3,21 @@
 name: mac
 on:
   workflow_dispatch:
+    inputs:
+      image:
+        description: The Mac that builds the app
+        default: macos-latest
 
 permissions:
   contents: read
 
 concurrency:
-  group: mac-${{ github.ref }}
+  group: mac-${{ github.ref }}-${{ inputs.image }}
   cancel-in-progress: true
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ${{ inputs.image }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4

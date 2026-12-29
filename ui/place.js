@@ -2,14 +2,15 @@
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { ask, h, narrow, quietly, show, sure } from './dom.js';
+import { date, said, t, Words } from './lang.js';
 import { line } from './net.js';
 import { View } from './view.js';
 
-export const STAGES = { shape: 'Şekil', texture: 'Doku', animation: 'Animasyon' };
-const AIS = { claude: 'Claude Code', codex: 'Codex', custom: 'Terminal' };
+export const STAGES = { shape: t('stage.shape'), texture: t('stage.texture'), animation: t('stage.animation') };
+const AIS = { claude: 'Claude Code', codex: 'Codex', custom: t('place.terminal') };
 /** Asked once, when it first makes sense: the user may be in another program when an AI hands something in. */
 const mayCall = () => line.device.local && 'Notification' in window && Notification.permission === 'default' && void Notification.requestPermission();
-const clock = (at) => new Date(at).toLocaleTimeString('tr-TR', { hour: '2-digit', minute: '2-digit' });
+const clock = (at) => date(at, { hour: '2-digit', minute: '2-digit' });
 
 export class Place {
 	constructor(slot, workshop) {
@@ -24,9 +25,9 @@ export class Place {
 		this.screen = h('.terminal');
 		this.start = h('.start');
 		this.past = h('.past');
-		this.input = h('input', { placeholder: 'Yapay zekâya yaz…', spellcheck: false, enterKeyHint: 'send', onkeydown: (e) => e.key === 'Enter' && this.#send() });
+		this.input = h('input', { placeholder: t('place.write'), spellcheck: false, enterKeyHint: 'send', onkeydown: (e) => e.key === 'Enter' && this.#send() });
 		this.chip = h('span.chip-slot');
-		this.compose = h('.compose', this.chip, this.input, h('button.small.go', { onclick: () => this.#send() }, 'Gönder'));
+		this.compose = h('.compose', this.chip, this.input, h('button.small.go', { onclick: () => this.#send() }, t('place.send')));
 		this.lower = h('.lower', this.tabs, h('.talk', this.screen, this.start), this.past, this.compose);
 		this.node = h('section.place', { class: `slot-${slot}`, 'aria-label': `Oturum ${slot}` }, this.head, this.view.node, this.approval, this.lower);
 		this.terminal = new Terminal({ fontFamily: '"JetBrains Mono Variable", monospace', fontSize: narrow() ? 11 : 12, lineHeight: 1.15, scrollback: 4000, allowProposedApi: false, theme: { background: '#12151a', foreground: '#d9dee7', cursor: '#d9dee7', selectionBackground: '#3a4660' } });
@@ -111,16 +112,16 @@ export class Place {
 			h('ol.track', Object.entries(STAGES).map(([key, name]) => h('li', { class: approved[key] ? 'done' : waiting?.stage === key ? 'asked' : key === stage ? 'now' : '' }, name))),
 			h('span.doing', this.#doing()),
 			h('.head-buttons',
-				here && h('button.small', { class: this.clean ? '' : 'on', title: "Blockbench'in yan panellerini aç ya da kapat", onclick: () => this.#toggleClean() }, 'Paneller'),
-				h('button.small', { class: live.paused ? 'on' : '', title: "AI'ın modele dokunmasını durdur", onclick: () => quietly(ask('pause', this.slot, !live.paused)) }, live.paused ? 'Devam et' : 'Duraklat'),
-				h('button.small.grow', { onclick: () => this.workshop.setFocus(this.workshop.focus === this.slot ? null : this.slot) }, this.workshop.focus === this.slot ? 'Yan yana' : 'Büyüt')),
+				here && h('button.small', { class: this.clean ? '' : 'on', title: t('place.panelsAbout'), onclick: () => this.#toggleClean() }, t('place.panels')),
+				h('button.small', { class: live.paused ? 'on' : '', title: t('place.pauseAbout'), onclick: () => quietly(ask('pause', this.slot, !live.paused)) }, live.paused ? t('place.resume') : t('place.pause')),
+				h('button.small.grow', { onclick: () => this.workshop.setFocus(this.workshop.focus === this.slot ? null : this.slot) }, this.workshop.focus === this.slot ? t('place.sideBySide') : t('place.enlarge'))),
 		]);
 		show(this.approval, [waiting], () => (waiting ? this.#ask(waiting) : null));
 
 		show(this.tabs, [this.tab, history.length, ai, running], () => [
-			h('button', { role: 'tab', 'aria-selected': String(this.tab === 'talk'), class: this.tab === 'talk' ? 'on' : '', onclick: () => this.#pick('talk') }, running ? AIS[ai] : 'Yapay zekâ'),
-			h('button', { role: 'tab', 'aria-selected': String(this.tab === 'past'), class: this.tab === 'past' ? 'on' : '', onclick: () => this.#pick('past') }, history.length ? `Geçmiş (${history.length})` : 'Geçmiş'),
-			running ? h('button.end', { onclick: () => quietly(ask('stopAi', this.slot)) }, 'Kapat') : null,
+			h('button', { role: 'tab', 'aria-selected': String(this.tab === 'talk'), class: this.tab === 'talk' ? 'on' : '', onclick: () => this.#pick('talk') }, running ? AIS[ai] : t('place.ai')),
+			h('button', { role: 'tab', 'aria-selected': String(this.tab === 'past'), class: this.tab === 'past' ? 'on' : '', onclick: () => this.#pick('past') }, history.length ? t('place.historyCount', { n: history.length }) : t('place.history')),
+			running ? h('button.end', { onclick: () => quietly(ask('stopAi', this.slot)) }, t('place.stop')) : null,
 		]);
 		this.lower.dataset.tab = this.tab;
 		this.node.classList.toggle('folded', !!this.folded && narrow());
@@ -130,19 +131,21 @@ export class Place {
 		show(this.past, [history.map((entry) => [entry.n, entry.handedIn, entry.approved]).slice(-60)], () => this.#pastOf(history));
 		const picked = live.selection;
 		show(this.chip, [picked.map((item) => item.ref), this.withoutSelection], () => (picked.length
-			? h('button.chip', { class: this.withoutSelection ? 'off' : '', title: picked.map((item) => item.name).join(', '), onclick: () => ((this.withoutSelection = !this.withoutSelection), this.workshop.render()) }, picked.length === 1 ? picked[0].name : `${picked.length} parça seçili`)
+			? h('button.chip', { class: this.withoutSelection ? 'off' : '', title: picked.map((item) => item.name).join(', '), onclick: () => ((this.withoutSelection = !this.withoutSelection), this.workshop.render()) }, picked.length === 1 ? picked[0].name : t('place.selected', { n: picked.length }))
 			: null));
 		this.input.disabled = !running;
-		this.input.placeholder = running ? (picked.length ? 'Seçtiğin parça için ne istiyorsun?' : 'Yapay zekâya yaz…') : 'Önce yapay zekâyı başlat';
+		this.input.words = [() => (this.input.placeholder = this.hint)];
+		this.hint = running ? (picked.length ? t('place.writePart') : t('place.write')) : t('place.startFirst');
+		this.input.words[0]();
 		// Seen again after another window had the terminal.
 		if (appeared) requestAnimationFrame(() => (this.#fit(), this.#size(true)));
 	}
 	#doing() {
 		const { live, waiting } = this.session;
-		if (live.paused) return 'Duraklatıldı';
-		if (waiting) return 'Onayını bekliyor';
-		if (live.tool) return live.tool.label || live.tool.name;
-		if (live.ai === 'on') return live.connected ? 'Hazır' : 'Bağlanıyor…';
+		if (live.paused) return t('place.paused');
+		if (waiting) return t('place.waiting');
+		if (live.tool) return live.tool.label || said(`@step.${live.tool.name}`);
+		if (live.ai === 'on') return live.connected ? t('place.ready') : t('place.connecting');
 		return '';
 	}
 	#toggleClean() {
@@ -160,28 +163,28 @@ export class Place {
 	#starter(programs) {
 		const missing = !programs.claude && !programs.codex;
 		return [
-			h('p', this.everRan ? 'Kapandı. Model ve geçmiş duruyor.' : missing ? 'Claude Code ya da Codex bu bilgisayarda bulunamadı. Birini kurup uygulamayı yeniden aç.' : 'Bu oturumda kim çalışsın? Program kendi hesabınla, kendi penceresindeki gibi açılır.'),
+			h('p', this.everRan ? t('place.ended') : missing ? t('place.missing') : t('place.who')),
 			h('.row', Object.entries(AIS).filter(([key]) => programs[key] && (key !== 'custom' || line.device.local)).map(([key, name]) =>
 				h('button', { class: key === 'custom' ? 'quiet' : 'primary', onclick: () => (mayCall(), quietly(ask('startAi', this.slot, key, { cols: this.terminal.cols, rows: this.terminal.rows }))) }, name))),
 		];
 	}
 	#ask({ stage, summary }) {
-		const text = h('textarea', { rows: 1, placeholder: 'Düzeltilecek bir şey varsa yaz', spellcheck: false });
+		const text = h('textarea', { rows: 1, placeholder: t('place.fix'), spellcheck: false });
 		const answer = (approve) => quietly(ask('decide', this.slot, { approve, text: text.value.trim() }));
 		return [
-			h('.asked-text', h('strong', `${STAGES[stage]} hazır`), h('span', summary)),
-			h('.asked-row', text, h('button', { onclick: () => answer(false) }, 'Düzelt'), h('button.primary', { onclick: () => answer(true) }, `${STAGES[stage]} onayla`)),
+			h('.asked-text', h('strong', t(`place.done.${stage}`)), h('span', summary)),
+			h('.asked-row', text, h('button', { onclick: () => answer(false) }, t('place.sendBack')), h('button.primary', { onclick: () => answer(true) }, t(`place.approve.${stage}`))),
 		];
 	}
 	#pastOf(history) {
-		if (!history.length) return h('p.hint', 'Model değiştikçe sürümler burada birikir. Birine tıklayıp geri dönebilirsin.');
+		if (!history.length) return h('p.hint', t('past.empty'));
 		return [...history].reverse().slice(0, 60).map((entry) => h('button.version', {
 			class: entry.approved ? 'approved' : '',
-			title: `${entry.label}\n${entry.cubes} küp`,
-			onclick: async () => (await sure(`${entry.n}. sürüme dönülsün mü?`, 'Şu anki hâl de geçmişte kalır.', 'Bu sürüme dön')) && quietly(ask('restore', this.slot, entry.n)),
+			title: new Words(() => `${said(entry.label)}\n${t('past.cubes', { n: entry.cubes })}`),
+			onclick: async () => (await sure(t('past.ask', { n: entry.n }), t('past.about'), t('past.yes'))) && quietly(ask('restore', this.slot, entry.n)),
 		},
-			entry.picture ? h('img', { src: `/desk/oturum-${this.slot}/gecmis/${entry.picture}`, alt: '', loading: 'lazy' }) : null,
-			h('span.when', `${clock(entry.at)} ${entry.by === 'sen' ? 'sen' : ''}`),
-			h('span.what', entry.approved ? `${STAGES[entry.approved]} onaylandı` : entry.label)));
+			entry.picture ? h('img', { src: `/desk/session-${this.slot}/history/${entry.picture}`, alt: '', loading: 'lazy' }) : null,
+			h('span.when', clock(entry.at), entry.by === 'user' ? [' ', t('past.you')] : null),
+			h('span.what', entry.approved ? t(`past.approved.${entry.approved}`) : said(entry.label))));
 	}
 }

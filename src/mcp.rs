@@ -52,6 +52,17 @@ static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
             } },
         }),
         json!({
+            "name": "desk_paint", "title": "Paint a surface as one thing", "annotations": writes("Paint a surface as one thing"),
+            "description": "Paints like an artist who sees the whole blade and not its cubes. code is the body of a function that returns a painter: const steel = ramp('#12141f', .., '#c9d6e8'), edge = depthIn(blade), crack = path([[x, y], ..]); return (p) => crack(p).d < 0.4 ? { color: '#ffd27a', glow: true } : steel(lit(p) + (edge(p) < 1 ? 0.3 : 0)). It is asked for every visible pixel; light, grain and lines run on over all cubes by themselves. It answers '#rrggbb', 'clear' (see-through), null (stays) or { color, glow: true }.\np: x y z on the model, nx ny nz, light 0..1 (upper left front), deep 0..1 (in a nook between cubes), bone, bones, cube, face, u v (on this face), now [r, g, b, a], frame and phase 0..1 when the texture has frames.\nReady: lit(p, { rough, size }); ramp(..colors)(0..1); mix(a, b, k); noise(p or [a, b, c], size, seed) 0..1; path(points, { curve })(p) gives { d, t, s, side, turn }; depthIn(outline)(p); cells(size, { stretch, seed })(p) gives { id, rim } for crystal facets, dry earth, cobble; scales(long, wide)(s, across) gives { id, tip, rim }; hash; clamp; and all of desk_script with model.cubes, model.bones.\nBefore it: bb_uv pack and bb_texture create.",
+            "inputSchema": { "type": "object", "required": ["code"], "additionalProperties": false, "properties": {
+                "code": { "type": "string" },
+                "parts": { "type": "array", "items": { "type": "string" }, "description": "Bones or cubes. Left out: everything" },
+                "label": { "type": "string", "description": "Two to five words: Frost on the blade" },
+                "close": { "type": "string", "description": "A bone to be shown from near as well" },
+                "library": { "type": "string", "description": "As in desk_script: outlines, colours and functions kept for later calls" },
+            } },
+        }),
+        json!({
             "name": "desk_submit", "title": "Hand in a stage", "annotations": writes("Hand in a stage"),
             "description": "Hands in the current model. A second pair of eyes looks at it beside the picture and sends it back if it is weak. shape: the form is complete, seen from all sides, without paint. texture: painting is complete. animation: movement and effects are complete, or it needs none. change: the changes the user asked for are made. Look at it yourself first and repair what you see. After this call end your turn.",
             "inputSchema": { "type": "object", "required": ["stage", "summary"], "additionalProperties": false, "properties": {

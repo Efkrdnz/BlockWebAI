@@ -8,7 +8,7 @@ use tokio::{sync::Notify, time::{Instant, sleep, sleep_until, timeout}};
 /// Tools that belong to a later stage. Everything else is free from the start.
 fn later(tool: &str) -> Option<&'static str> {
     match tool {
-        "bb_paint" | "bb_skin" => Some("texture"),
+        "bb_paint" | "bb_skin" | "desk_paint" => Some("texture"),
         "bb_animate" | "bb_keys" | "bb_effect" => Some("animation"),
         _ => None,
     }
@@ -495,6 +495,7 @@ impl Session {
             "desk_plan" => return self.plan(&args).unwrap_or_else(|problem| text(problem, true)),
             "desk_progress" => return self.progress(&args),
             "desk_script" => return Box::pin(self.script(&args)).await,
+            "desk_paint" => {}
             "desk_submit" => return self.submit(&args).await.unwrap_or_else(|problem| text(problem, true)),
             _ => {}
         }
@@ -507,6 +508,7 @@ impl Session {
         }
         // Right after the start, or when the page was loaded again: the new one is asked for a new Blockbench.
         let _ = timeout(Duration::from_secs(60), self.ready()).await;
+        if name == "desk_paint" { return self.paint(&args).await }
         let Some(frame) = self.frame() else { return text("Blockbench is not open. It runs in the BlockWebAI window, which was closed. End your turn.", true) };
         let label = args["label"].as_str().map(str::to_string);
         self.live.lock().unwrap().tool = Some(json!({ "name": name, "label": label, "since": now() }));
@@ -657,6 +659,37 @@ impl Session {
         }
         json!({ "content": content })
     }
+    /// One painter for a whole surface: the script says what colour each place on the model has.
+    async fn paint(self: &Arc<Self>, args: &Value) -> Value {
+        if let Some(library) = args["library"].as_str() { *self.library.lock().unwrap() = library.into() }
+        let (library, code) = (self.library.lock().unwrap().clone(), args["code"].as_str().unwrap_or("").to_string());
+        let label = args["label"].as_str().unwrap_or("").trim().to_string();
+        self.live.lock().unwrap().tool = Some(json!({ "name": "bb_paint", "label": label, "since": now() }));
+        self.changed();
+        let result = self.painted(args, library, code, &label).await;
+        self.live.lock().unwrap().tool = None;
+        self.changed();
+        result.unwrap_or_else(|problem| text(problem, true))
+    }
+    async fn painted(self: &Arc<Self>, args: &Value, library: String, code: String, label: &str) -> Answer {
+        let texels = self.act("texels", json!([{ "parts": args["parts"].as_array().cloned().unwrap_or_default(), "now": code.contains("now") || library.contains(".now") }])).await?;
+        let (say, heard) = tokio::sync::oneshot::channel();
+        let _ = std::thread::Builder::new().stack_size(32 << 20).spawn(move || say.send(crate::script::paint(&library, &code, &texels)));
+        let (value, printed) = match timeout(Duration::from_secs(100), heard).await {
+            Ok(Ok(result)) => result?,
+            _ => return Err("That took longer than 100 seconds. Paint fewer parts at once, or measure the distance to fewer points.".into()),
+        };
+        self.act("pixels", json!([{ "label": if label.is_empty() { "Paint" } else { label }, "faces": value["faces"], "glow": if number(&value, "shines") > 0 { value["glow"].clone() } else { Value::Null } }])).await?;
+        self.matched.store(false, SeqCst);
+        self.soil("ai", if label.is_empty() { "@step.bb_paint".to_string() } else { label.into() });
+        let mut content = vec![words(format!("{}{} pixels painted in {} colours{}. Below: front, at an angle, back{}. Look for a pattern that breaks off at the border of a cube, for grain without meaning and for parts that run into each other.", if printed.is_empty() { String::new() } else { format!("{printed}\n") }, number(&value, "painted"), number(&value, "colours"), match number(&value, "shines") { 0 => String::new(), n => format!(", {n} of them glow") }, if args["close"].is_string() { ", and that part from near" } else { "" }))];
+        let pictures = self.act("render", json!([{ "yaws": [0, 35, 180], "pitch": 10, "size": 760, "type": "image/webp" }])).await.unwrap_or_default();
+        content.extend(pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?)));
+        if let Some(part) = args["close"].as_str() {
+            match self.tool("bb_look", json!({ "focus": [part], "views": ["front", "front_left"] })).await { Ok(result) => content.extend(result["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").cloned()), Err(problem) => content.push(words(problem)) }
+        }
+        Ok(json!({ "content": content }))
+    }
     async fn submit(&self, args: &Value) -> Answer {
         let finished = self.job(|job| job.finished)?;
         let stage = args["stage"].as_str().filter(|stage| *stage == "change" || STAGES.contains(stage)).ok_or("stage must be one of shape, texture, animation, change.")?;
@@ -762,6 +795,11 @@ pub fn add_line(job: &mut Job, stage: &str, saw: String, does: String) {
     lines.drain(..extra);
 }
 
+/// From the way pages send pictures to the way tools do.
+fn shown_url(url: &str) -> Option<Value> {
+    let (head, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
+    Some(json!({ "type": "image", "data": data, "mimeType": head }))
+}
 /// A picture for the AI, not larger than it can use.
 pub fn shown(path: &std::path::Path, limit: u32) -> Value {
     let picture = image::ImageReader::open(path).ok().and_then(|reader| reader.with_guessed_format().ok()).and_then(|reader| reader.decode().ok());

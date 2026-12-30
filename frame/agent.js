@@ -1,5 +1,6 @@
 // The desk's hand inside Blockbench: opens and saves the model, takes pictures, passes the AI's calls to the engine.
 import { corners, distance, dressUp } from './look.js';
+import { pixels, texels } from './paint.js';
 import { advance, film, isPlaying, motions, onPlaying, play, still, stop } from './motion.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -117,6 +118,9 @@ const api = {
 		const shoot = camera(points, pitch, size, type);
 		return yaws.map(shoot);
 	}),
+	/** For desk_paint. */
+	texels: (what) => still(() => texels(what)),
+	pixels: (what) => still(() => (busy(), pixels(what))),
 	/** A piece of a clip as pictures, for devices that only see pictures. */
 	film({ uuid, yaw, pitch = 20, size = 420, type = 'image/webp', fps = 12, from = 0, count = 8 }) {
 		if (!project()) return { total: 0, pictures: [] };

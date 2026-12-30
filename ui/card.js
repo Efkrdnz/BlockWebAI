@@ -97,7 +97,7 @@ export class Card {
 			}, () => {});
 		}
 		this.node.classList.toggle('dim', job.state === 'waiting');
-		const spin = spins(job, state);
+		const spin = spins(job, state) || !!job.film;
 		show(this.foot, [job.name, String(words(job, state)), spin, job.step, job.state, !!job.compare], () => [
 			h('span.name', job.name),
 			h('span.state', spin ? h('span.spin') : job.state === 'done' ? h('span.tick', '✓') : null, ' ', words(job, state)),

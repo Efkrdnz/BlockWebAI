@@ -7,7 +7,7 @@ import { pressed } from './sheets.js';
 const LENGTHS = [30, 60, 90];
 const CHROME = 'https://www.google.com/chrome/';
 const shape = ({ tall }) => t(tall ? 'film.tall' : 'film.wide');
-const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds) % 60).padStart(2, '0')}`;
+const clock = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds) % 60).padStart(2, '0')}`;
 const size = (bytes) => t('film.size', { n: Math.max(1, Math.round(bytes / 1e6)) });
 
 /** What a video is to be: what was chosen last, or what fits most. */
@@ -64,11 +64,19 @@ export function filmed(job, state, version) {
 		films.toReversed().map((one, i) => reel(job, one, version, i === 0)),
 		h('button', { onclick: () => choices(job, state) }, t('film.another')));
 }
+/** Shows the finished model until it is played, not the empty desk it begins with. */
+function player({ tall, seconds }, src) {
+	let fresh = true;
+	const video = h(`video${tall ? '.tall' : ''}`, { src, controls: true, playsInline: true, loop: true, preload: 'metadata',
+		onloadedmetadata: () => fresh && (video.currentTime = Math.max(0, seconds - 1)),
+		onplay: () => fresh && ((fresh = false), (video.currentTime = 0)) });
+	return video;
+}
 function reel(job, one, version, open) {
 	const url = job.folder + one.file;
 	const about = [clock(one.seconds), ', ', shape(one), ', ', size(one.bytes), one.n === version?.n ? null : [', ', t('film.older')]];
 	const inside = [
-		h(`video${one.tall ? '.tall' : ''}`, { src: url, controls: true, playsInline: true, loop: true, preload: 'metadata' }),
+		player(one, url),
 		h('p.dim-text.small', open ? about : null, open && one.by === 'plain' ? [h('br'), t('film.plain')] : null),
 		h('.row', h('a.button', { href: url, download: one.file }, t('save.download')),
 			line.device.local ? h('button', { onclick: () => quietly(ask('openFolder', job.id, 'films')) }, t('saved.folder')) : null,

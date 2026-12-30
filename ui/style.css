@@ -241,6 +241,7 @@ p.problem:empty { display: none; }
 .film > button { justify-self: stretch; }
 .reel video { width: 100%; aspect-ratio: 16 / 9; background: #0c0e11; border-radius: 9px; display: block; }
 .reel video.tall { width: auto; height: min(420px, 60dvh); aspect-ratio: 9 / 16; justify-self: center; margin-inline: auto; }
+.film a.button, .exists a.button { color: var(--text); }
 .reel summary { cursor: pointer; color: var(--dim); }
 .reel[open] summary { margin-bottom: 9px; }
 details.reel { display: block; } details.reel > * + * { margin-top: 9px; }

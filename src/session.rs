@@ -1,8 +1,8 @@
-//! One place at the desk: a Blockbench, an AI, and what has passed between them and the user.
-use crate::{ai::{self, Size, Terminal}, app::App, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, LogLine, Note, STAGES, Waiting, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
+//! One model on its way: the Blockbench it is built in, the AI that builds it, and what has come of it so far.
+use crate::{ai::{self, Size, Terminal}, app::App, claude::words, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, Job, KINDS, LogLine, Note, STAGES, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{collections::HashSet, fs, path::PathBuf, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::SeqCst}}, time::Duration};
+use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::Duration};
 use tokio::{sync::Notify, time::{Instant, sleep, sleep_until, timeout}};
 
 /// Tools that belong to a later stage. Everything else is free from the start.
@@ -15,34 +15,32 @@ fn later(tool: &str) -> Option<&'static str> {
 }
 const QUIET: Duration = Duration::from_millis(1200);
 const LONGEST: Duration = Duration::from_secs(9);
+/// How long a Blockbench that nobody needs stays open, in case somebody does.
+const LINGER: Duration = Duration::from_secs(20);
 
-#[derive(Clone, Serialize)]
-pub struct HostName {
-    pub page: String,
-    pub name: String,
-}
 /// The browser window that runs this session's Blockbench.
 struct Host {
-    name: HostName,
+    page: String,
+    letter: char,
     key: String,
+    since: Instant,
     frame: Option<Arc<Frame>>,
 }
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Live {
+    /// none, starting, ready, failed
     blockbench: &'static str,
-    connected: bool,
+    /// An AI in the terminal of the expert view.
     ai: &'static str,
+    /// The second look is being taken.
+    checking: bool,
+    /// No window on this computer in which Blockbench could run.
+    windowless: bool,
     tool: Option<Value>,
     facts: Value,
-    selection: Value,
-    /// The clip that moves in the window, true for textures alone.
-    playing: Value,
-    paused: bool,
     problem: Option<String>,
-    host: Option<HostName>,
-    calls: u32,
-    user_edits: u32,
+    model: String,
 }
 struct Dirty {
     since: Instant,
@@ -50,24 +48,58 @@ struct Dirty {
     by: String,
     label: String,
 }
+/// A stage as the AI has handed it in.
+pub struct Submission {
+    pub stage: String,
+    pub summary: String,
+}
 
 pub struct Session {
     pub app: Arc<App>,
+    pub desk: String,
     pub slot: String,
+    /// Of both, for everything outside.
+    pub id: String,
     pub folder: PathBuf,
     /// For this session's AI, for as long as the program runs.
     pub key: String,
     history: Mutex<History>,
     live: Mutex<Live>,
     host: Mutex<Option<Host>>,
-    pub terminal: Mutex<Terminal>,
+    pub terminal: Arc<Mutex<Terminal>>,
     dirty: Mutex<Option<Dirty>>,
     stirred: Notify,
     keeping: tokio::sync::Mutex<()>,
     unread: Mutex<Vec<String>>,
     closed: AtomicBool,
-    /// The task as the AI knows it.
-    told: Mutex<Option<String>>,
+    /// How many need Blockbench at the moment.
+    holders: AtomicUsize,
+    /// The expert view shows Blockbench itself.
+    pub expert: Mutex<Option<Hold>>,
+    /// An AI is at work on its own, see run.rs.
+    pub running: AtomicBool,
+    pub halt: Notify,
+    submitted: Mutex<Option<Submission>>,
+    /// The model has been laid beside the picture since it last changed.
+    matched: AtomicBool,
+    /// What the AI has defined for its scripts, see script.rs.
+    library: Mutex<String>,
+    refused: AtomicU32,
+    /// Folders the engine may read and write now.
+    roots: Mutex<Vec<PathBuf>>,
+}
+/// Keeps Blockbench open for this session while it lives.
+pub struct Hold(Arc<Session>);
+impl Drop for Hold {
+    fn drop(&mut self) {
+        if self.0.holders.fetch_sub(1, SeqCst) > 1 { return }
+        let session = self.0.clone();
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else { return };
+        runtime.spawn(async move {
+            sleep(LINGER).await;
+            if session.holders.load(SeqCst) == 0 { session.put_away().await }
+        });
+    }
 }
 
 fn text(content: impl Into<String>, bad: bool) -> Value {
@@ -88,50 +120,99 @@ fn number(facts: &Value, name: &str) -> u32 {
     facts[name].as_u64().unwrap_or(0) as u32
 }
 
+/// What is only a wrapper for a person: a title of ours, or words of their own.
+fn stage_title(stage: &str) -> String {
+    format!("@title.{stage}")
+}
+
 impl Session {
     pub fn open(app: &Arc<App>, desk: &Desk, slot: &str) -> Answer<Arc<Session>> {
         let folder = desk.folder.join(format!("session-{slot}"));
         let history = History::open(folder.join("history"))?;
         let session = Arc::new(Session {
-            app: app.clone(), slot: slot.into(), folder, key: secret(), history: Mutex::new(history),
-            live: Mutex::new(Live { blockbench: "none", connected: false, ai: "off", tool: None, facts: Value::Null, selection: json!([]), playing: Value::Null, paused: false, problem: None, host: None, calls: 0, user_edits: 0 }),
-            host: Mutex::new(None), terminal: Mutex::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false), told: Mutex::default(),
+            app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
+            live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
+            host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
     }
 
-    /// The desk while it is open. Never call it with one of the session's own locks held.
-    fn desk<T>(&self, run: impl FnOnce(&mut Desk) -> T) -> Answer<T> {
-        self.app.desk.lock().unwrap().as_mut().map(run).ok_or_else(|| t("error.deskClosed"))
+    /// Never call these with one of the session's own locks held.
+    pub fn desk<T>(&self, run: impl FnOnce(&mut Desk) -> T) -> Answer<T> {
+        self.app.desks.lock().unwrap().get_mut(&self.desk).map(run).ok_or_else(|| t("error.gone"))
     }
-    fn work<T>(&self, run: impl FnOnce(&mut Work) -> T) -> Answer<T> {
+    pub fn work<T>(&self, run: impl FnOnce(&mut Work) -> T) -> Answer<T> {
         self.desk(|desk| run(desk.work(&self.slot)))
     }
-    pub fn state(&self, desk: &DeskData, work: &Work) -> Value {
-        let mut state = serde_json::to_value(work).unwrap();
-        state["live"] = serde_json::to_value(&*self.live.lock().unwrap()).unwrap();
-        state["live"]["knows"] = (self.told.lock().unwrap().as_ref() == Some(&desk.brief)).into();
-        state["history"] = serde_json::to_value(&self.history.lock().unwrap().entries).unwrap();
-        state["folder"] = self.folder.to_string_lossy().into();
-        state
+    pub fn job<T>(&self, run: impl FnOnce(&mut Job) -> T) -> Answer<T> {
+        self.work(|work| run(&mut work.job))
+    }
+    /// Changes the job, writes it down and tells the windows.
+    pub fn set(&self, change: impl FnOnce(&mut Work)) {
+        let _ = self.work(change);
+        self.save_desk();
+        self.changed();
+    }
+
+    /// Where an old desk stands, in today's words.
+    fn state_of(&self, data: &DeskData, work: &Work) -> String {
+        if !work.job.state.is_empty() { return work.job.state.clone() }
+        if work.approved.contains_key("animation") || data.chosen == work.slot { "done" } else { "stopped" }.into()
+    }
+    /// Nobody needs a card for the empty second session of an old desk.
+    pub fn worth_showing(&self) -> bool {
+        self.slot == "A" || !self.history.lock().unwrap().entries.is_empty()
+    }
+    pub fn state(&self, data: &DeskData, work: &Work) -> Value {
+        let job = &work.job;
+        let state = self.state_of(data, work);
+        let live = self.live.lock().unwrap().clone();
+        let (versions, newest) = {
+            let history = self.history.lock().unwrap();
+            let shown = |entry: &Entry| json!({ "n": entry.n, "title": self.title_of(entry), "stage": entry.stage, "cubes": entry.cubes, "at": entry.at, "url": format!("/desk/{}/session-{}/history/{}", self.desk, self.slot, entry.file) });
+            let mut worth: Vec<Value> = vec![];
+            for entry in &history.entries {
+                if self.title_of(entry).is_empty() { continue }
+                worth.push(shown(entry));
+            }
+            (worth, history.entries.last().map(shown))
+        };
+        let step = if job.finished { 4 } else if work.stage == "animation" && (live.checking || job.rounds > 0) { 4 } else if job.parts.is_empty() && newest.is_none() { 0 } else { rank(&work.stage) + 1 };
+        let refs: Vec<Value> = data.refs.iter().map(|item| json!({ "name": item.name, "kind": item.kind, "url": format!("/desk/{}/refs/{}", self.desk, item.file) })).collect();
+        json!({
+            "id": self.id, "state": state, "step": step, "stage": work.stage, "refs": refs, "brief": data.brief, "versions": versions, "newest": newest,
+            "name": if job.name.is_empty() { if self.slot == "A" { data.name.clone() } else { format!("{} {}", data.name, self.slot) } } else { job.name.clone() },
+            "queued": job.queued, "began": job.began, "ended": job.ended.max(newest_at(&versions)), "created": data.created, "quick": job.quick, "made": job.made, "still": job.made.still(),
+            "parts": job.parts, "ready": job.ready, "busy": job.busy, "plan": job.plan, "lines": job.lines, "wish": job.wish, "changes": job.changes, "finished": job.finished || state == "done",
+            "shown": job.shown, "compare": job.compare, "about": job.about, "problem": job.problem,
+            "log": work.log.iter().rev().take(if live.ai == "on" || self.running.load(SeqCst) { 30 } else { 0 }).collect::<Vec<_>>(),
+            "live": live, "expert": self.expert.lock().unwrap().is_some(),
+        })
+    }
+    /// Old desks have no titles, but what was handed in or approved there is worth going back to.
+    fn title_of(&self, entry: &Entry) -> String {
+        if !entry.title.is_empty() { return entry.title.clone() }
+        entry.approved.as_ref().or(entry.handed_in.as_ref()).map(|stage| stage_title(stage)).unwrap_or_default()
     }
     pub fn changed(&self) {
         if self.closed.load(SeqCst) { return }
-        let Ok((desk, work)) = self.desk(|desk| (desk.data.clone(), desk.work(&self.slot).clone())) else { return };
-        self.app.push("session", json!({ "slot": self.slot, "session": self.state(&desk, &work) }));
+        let Ok((data, work)) = self.desk(|desk| (desk.data.clone(), desk.work(&self.slot).clone())) else { return };
+        self.app.push("job", self.state(&data, &work));
     }
-    /// For the user: what happened, newest last.
-    fn log(&self, kind: &str, text: impl Into<String>) {
-        let line = LogLine { at: now(), kind: kind.into(), text: text.into() };
+    /// What was said and done, for the expert view and for an AI that comes later.
+    pub fn log(&self, kind: &str, text: impl Into<String>) {
+        let line = LogLine { at: now(), kind: kind.into(), text: text.into().chars().take(1500).collect() };
         let _ = self.work(|work| {
             work.log.push(line);
             let extra = work.log.len().saturating_sub(200);
             work.log.drain(..extra);
         });
+        self.changed();
     }
     /// Told to the AI with its next tool answer, and kept for desk_task.
-    fn note(&self, text: impl Into<String>) {
+    pub fn note(&self, text: impl Into<String>) {
         let text = text.into();
         self.unread.lock().unwrap().push(text.clone());
         let _ = self.work(|work| {
@@ -140,40 +221,87 @@ impl Session {
             work.notes.drain(..extra);
         });
     }
-    fn save_desk(&self) {
+    pub fn save_desk(&self) {
         if let Ok(Err(problem)) = self.desk(Desk::save) { eprintln!("[desk] {problem}") }
     }
 
-    // ---- Blockbench, in whichever window it runs
+    // ---- Blockbench, hidden in a window on this computer
 
+    pub fn hold(self: &Arc<Self>) -> Hold {
+        self.holders.fetch_add(1, SeqCst);
+        Hold(self.clone())
+    }
+    /// Waits until Blockbench stands ready, as long as it takes to find a window. Needs a Hold.
+    pub async fn ready(&self) -> Answer<()> {
+        let mut failures = 0;
+        loop {
+            let (state, problem) = {
+                let live = self.live.lock().unwrap();
+                (live.blockbench, live.problem.clone())
+            };
+            let slow = self.host.lock().unwrap().as_ref().is_some_and(|host| host.since.elapsed() > Duration::from_secs(120));
+            match state {
+                "ready" => return Ok(()),
+                "starting" if !slow => {}
+                "none" => self.place(),
+                _ => {
+                    failures += 1;
+                    if failures > 2 { return Err(problem.unwrap_or_else(|| t("error.blockbenchClosed"))) }
+                    self.lost(None);
+                    self.place();
+                }
+            }
+            sleep(Duration::from_millis(200)).await;
+        }
+    }
+    /// Asks a window on this computer to open a Blockbench for this session.
+    fn place(&self) {
+        let page = self.app.window();
+        let changed = {
+            let mut live = self.live.lock().unwrap();
+            std::mem::replace(&mut live.windowless, page.is_none()) != page.is_none()
+        };
+        if changed { self.changed() }
+        let Some(page) = page else { return };
+        let taken: Vec<char> = self.app.all().iter().filter(|other| other.id != self.id).filter_map(|other| other.host.lock().unwrap().as_ref().map(|host| host.letter)).collect();
+        let letter = ('a'..='h').find(|letter| !taken.contains(letter)).unwrap_or('a');
+        let key = secret();
+        *self.host.lock().unwrap() = Some(Host { page: page.clone(), letter, key: key.clone(), since: Instant::now(), frame: None });
+        {
+            let mut live = self.live.lock().unwrap();
+            live.blockbench = "starting";
+            live.problem = None;
+        }
+        self.app.tell(&page, "host", json!({ "id": self.id, "letter": letter, "key": key }));
+        self.changed();
+    }
     fn frame(&self) -> Option<Arc<Frame>> {
         self.host.lock().unwrap().as_ref()?.frame.clone()
     }
     pub async fn act(&self, act: &str, args: Value) -> Answer {
-        self.frame().ok_or_else(|| t("error.blockbenchClosed"))?.ask(json!({ "act": act, "args": args }), Duration::from_secs(40)).await
+        self.frame().ok_or_else(|| t("error.blockbenchClosed"))?.ask(json!({ "act": act, "args": args }), Duration::from_secs(60)).await
+    }
+    /// A tool of the engine, called by the desk itself.
+    pub async fn tool(&self, name: &str, args: Value) -> Answer {
+        self.frame().ok_or_else(|| t("error.blockbenchClosed"))?.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await
     }
     pub fn hosted_by(&self, page: &str) -> bool {
-        self.host.lock().unwrap().as_ref().is_some_and(|host| host.name.page == page)
+        self.host.lock().unwrap().as_ref().is_some_and(|host| host.page == page)
     }
     pub fn hosting(&self, key: &str) -> bool {
         self.host.lock().unwrap().as_ref().is_some_and(|host| crate::util::same(&host.key, key))
     }
-    /// Gives this session's Blockbench to a window. Whoever had it before is put away first, with the model saved.
-    pub async fn give(&self, to: HostName) -> String {
-        self.put_away().await;
-        let key = secret();
-        *self.host.lock().unwrap() = Some(Host { name: to.clone(), key: key.clone(), frame: None });
+    /// The page could not open it.
+    pub fn failed(&self, problem: String) {
         {
             let mut live = self.live.lock().unwrap();
-            live.host = Some(to);
-            live.blockbench = "starting";
-            live.problem = None;
+            if live.blockbench != "starting" { return }
+            (live.blockbench, live.problem) = ("failed", Some(problem));
         }
         self.changed();
-        key
     }
     pub async fn put_away(&self) {
-        let _ = timeout(Duration::from_secs(8), self.keep(None, None)).await;
+        let _ = timeout(Duration::from_secs(8), self.keep()).await;
         self.lost(None);
     }
     /// The window is gone. With a frame: only if it is still that one.
@@ -181,21 +309,70 @@ impl Session {
         {
             let mut host = self.host.lock().unwrap();
             if let Some(frame) = frame && !host.as_ref().and_then(|host| host.frame.as_ref()).is_some_and(|now| Arc::ptr_eq(now, frame)) { return }
-            match host.take() {
-                Some(Host { frame: Some(frame), .. }) => frame.close(),
-                Some(_) => {}
-                None => return,
-            }
+            let Some(old) = host.take() else { return };
+            if let Some(frame) = old.frame { frame.close() }
+            self.app.tell(&old.page, "unhost", json!({ "id": self.id }));
         }
-        {
-            let mut live = self.live.lock().unwrap();
-            live.blockbench = "none";
-            live.connected = false;
-            live.host = None;
-            live.selection = json!([]);
-            live.playing = Value::Null;
-        }
+        self.live.lock().unwrap().blockbench = "none";
         self.changed();
+    }
+    pub fn open_roots(&self) -> Option<Vec<PathBuf>> {
+        Some(self.roots.lock().unwrap().clone()).filter(|roots| !roots.is_empty())
+    }
+    /// `also`: the user's mod, while something is saved into it.
+    fn start_engine(&self, frame: &Frame, also: Option<&Path>) -> Answer<()> {
+        let roots: Vec<PathBuf> = [self.folder.clone(), self.desk(|desk| desk.refs())?].into_iter().chain(also.map(Path::to_path_buf)).collect();
+        frame.send(json!({ "start": { "roots": roots.iter().map(|path| crate::door::outside(path)).collect::<Vec<_>>() } }));
+        *self.roots.lock().unwrap() = roots;
+        Ok(())
+    }
+    pub fn open_engine(&self, also: Option<&Path>) -> Answer<()> {
+        self.start_engine(&*self.frame().ok_or_else(|| t("error.blockbenchClosed"))?, also)
+    }
+    /// The model that the user means: the version they look at, or the newest.
+    pub fn model(&self) -> Option<String> {
+        let shown = self.job(|job| job.shown).ok().flatten();
+        shown.and_then(|n| self.version(n).ok()).or_else(|| fs::read_to_string(self.folder.join("model.bbmodel")).ok())
+    }
+    pub fn version(&self, n: u32) -> Answer<String> {
+        self.history.lock().unwrap().get(n).map(|(_, content)| content)
+    }
+    /// The number of the version that the user means.
+    pub fn current(&self) -> Option<u32> {
+        let shown = self.job(|job| job.shown).ok().flatten();
+        let history = self.history.lock().unwrap();
+        shown.or_else(|| history.entries.iter().rev().find(|entry| !self.title_of(entry).is_empty()).map(|entry| entry.n)).or_else(|| history.entries.last().map(|entry| entry.n))
+    }
+    pub async fn load(&self, content: &str) -> Answer<()> {
+        let facts = self.act("load", json!([{ "name": "model", "content": content }])).await?;
+        self.live.lock().unwrap().facts = facts;
+        self.matched.store(false, SeqCst);
+        self.dress().await;
+        let _ = self.act("frame", json!([])).await;
+        Ok(())
+    }
+    /// Brings Blockbench out with the version that the user means, which need not be what it still held.
+    pub async fn bench(&self) -> Answer<()> {
+        self.ready().await?;
+        // An unfinished model has gone on since its last version with a name.
+        let content = if self.job(|job| job.finished)? { self.current().and_then(|n| self.version(n).ok()) } else { self.model() };
+        match content { Some(content) => self.load(&content).await, None => Ok(()) }
+    }
+    /// The user is done in Blockbench. What they changed there is a version like any other.
+    pub async fn by_hand(&self) {
+        if self.running.load(SeqCst) { return }
+        self.keep().await;
+        self.name_own_edit();
+    }
+    pub fn name_own_edit(&self) {
+        if self.running.load(SeqCst) { return }
+        {
+            let mut history = self.history.lock().unwrap();
+            let Some(last) = history.entries.last_mut().filter(|last| last.by == "user" && last.title.is_empty()) else { return };
+            (last.title, last.keep) = ("@title.hand".into(), true);
+            let _ = history.save();
+        }
+        self.set(|work| (work.job.shown, work.job.compare) = (None, None));
     }
     /// A Blockbench has started in the window that was given the key. The open model goes into it.
     pub async fn arrived(self: &Arc<Self>, key: &str, frame: &Arc<Frame>) -> Answer<()> {
@@ -205,42 +382,25 @@ impl Session {
             if host.frame.is_some() { return Err(t("error.alreadyConnected")) }
             host.frame = Some(frame.clone());
         }
-        let roots = [self.folder.clone(), self.desk(|desk| desk.refs())?].map(|path| crate::door::outside(&path));
-        frame.send(json!({ "start": { "roots": roots } }));
+        self.start_engine(frame, None)?;
         let result = async {
             self.act("clean", json!([true])).await?;
-            let mut facts = Value::Null;
-            if let Ok(content) = fs::read_to_string(self.folder.join("model.bbmodel")) {
-                facts = self.act("load", json!([{ "name": "model", "content": content }])).await?;
-                self.dress().await;
-                let _ = self.act("frame", json!([])).await;
-            }
-            let paused = self.live.lock().unwrap().paused;
-            self.act("pause", json!([paused])).await?;
-            Answer::Ok(facts)
+            if let Some(content) = self.model() { self.load(&content).await? }
+            self.act("pause", json!([false])).await.map(drop)
         }.await;
         {
             let mut live = self.live.lock().unwrap();
             match &result {
-                Ok(facts) => {
-                    live.blockbench = "ready";
-                    live.connected = true;
-                    live.facts = facts.clone();
-                }
-                Err(problem) => {
-                    live.blockbench = "failed";
-                    live.problem = Some(problem.clone());
-                }
+                Ok(()) => live.blockbench = "ready",
+                Err(problem) => (live.blockbench, live.problem) = ("failed", Some(problem.clone())),
             }
         }
         self.changed();
-        result.map(drop)
+        result
     }
     /// News from Blockbench.
     pub async fn heard(self: &Arc<Self>, event: &str, data: Value) {
         match event {
-            "selection" => self.live.lock().unwrap().selection = data,
-            "playing" => self.live.lock().unwrap().playing = data,
             "project" => {
                 let new = {
                     let mut live = self.live.lock().unwrap();
@@ -253,21 +413,14 @@ impl Session {
             }
             "change" => {
                 let label = data["label"].as_str().unwrap_or("@past.change").to_string();
-                let user = data["actor"] == "user";
-                {
-                    let mut live = self.live.lock().unwrap();
-                    if user { live.user_edits += 1 }
-                    if live.facts.is_object() { live.facts["rev"] = data["rev"].clone() }
-                }
-                self.soil(if user { "user" } else { "ai" }, label);
+                self.soil(if data["actor"] == "user" { "user" } else { "ai" }, label);
             }
-            _ => return,
+            _ => {}
         }
-        self.changed();
     }
     /// While the shape is being judged, colours only get in the way.
-    async fn dress(&self) {
-        let Ok(clay) = self.work(|work| work.stage == "shape") else { return };
+    pub async fn dress(&self) {
+        let Ok(clay) = self.work(|work| work.stage == "shape" && !work.job.finished) else { return };
         let _ = self.act("dress", json!([clay])).await;
     }
 
@@ -287,12 +440,12 @@ impl Session {
             match due {
                 None => self.stirred.notified().await,
                 Some(at) if at > Instant::now() => sleep_until(at).await,
-                Some(_) => drop(self.keep(None, None).await),
+                Some(_) => drop(self.keep().await),
             }
         }
     }
-    /// Writes the model down if it changed since the last time.
-    async fn keep(&self, handed_in: Option<&str>, approved: Option<&str>) -> Option<Entry> {
+    /// Writes the model down if it changed since the last time. Answers with the version that holds it.
+    async fn keep(&self) -> Option<u32> {
         let _one = self.keeping.lock().await;
         let cause = self.dirty.lock().unwrap().take();
         if self.live.lock().unwrap().blockbench != "ready" { return None }
@@ -301,154 +454,113 @@ impl Session {
         if number(&facts, "cubes") == 0 { return None }
         let content = now["content"].as_str()?;
         let print = fingerprint(content);
-        {
-            let mut live = self.live.lock().unwrap();
-            live.facts = facts.clone();
-        }
-        let known = {
-            let mut history = self.history.lock().unwrap();
-            match history.entries.last_mut().filter(|last| last.print == print) {
-                Some(last) => {
-                    if let Some(stage) = handed_in { last.handed_in = Some(stage.into()) }
-                    if let Some(stage) = approved { (last.approved, last.keep) = (Some(stage.into()), true) }
-                    let last = last.clone();
-                    if handed_in.or(approved).is_some() { let _ = history.save(); }
-                    Some(last)
-                }
-                None => None,
-            }
-        };
-        if known.is_some() {
-            self.changed();
-            return known;
-        }
+        self.live.lock().unwrap().facts = facts.clone();
+        let known = self.history.lock().unwrap().entries.iter().rev().find(|entry| entry.print == print).map(|entry| entry.n);
+        // Nobody has touched it: it was only loaded, perhaps from an older version.
+        if known.is_some() && cause.is_none() || self.history.lock().unwrap().entries.last().is_some_and(|last| last.print == print) { return known }
         let picture = self.act("render", json!([{ "yaws": [35], "pitch": 20, "size": 320 }])).await.ok().and_then(|urls| from_url(urls[0].as_str()?));
         let (by, label) = cause.map_or(("ai".into(), "@past.change".into()), |cause| (cause.by, cause.label));
         let entry = Entry {
-            n: 0, at: 0, file: String::new(), picture: None, by, label: label.strip_prefix("AI: ").unwrap_or(&label).into(), stage: self.work(|work| work.stage.clone()).ok()?,
-            cubes: number(&facts, "cubes"), textures: number(&facts, "textures"), animations: number(&facts, "animations"), print,
-            handed_in: handed_in.map(Into::into), approved: approved.map(Into::into), keep: approved.is_some(),
+            n: 0, at: 0, file: String::new(), picture: None, by, label: label.strip_prefix("AI: ").unwrap_or(&label).into(), title: String::new(), stage: self.work(|work| work.stage.clone()).ok()?,
+            cubes: number(&facts, "cubes"), textures: number(&facts, "textures"), animations: number(&facts, "animations"), print, handed_in: None, approved: None, keep: false,
         };
         let added = self.history.lock().unwrap().add(entry, content, picture);
         if let Err(error) = save(&self.folder.join("model.bbmodel"), content) { eprintln!("[desk] {error}") }
         let _ = self.act("markSaved", json!([])).await;
         self.changed();
-        added.inspect_err(|problem| eprintln!("[desk] {problem}")).ok()
+        added.inspect_err(|problem| eprintln!("[desk] {problem}")).ok().map(|entry| entry.n)
     }
-    pub async fn restore(&self, n: u32) -> Answer<()> {
-        self.keep(None, None).await;
-        let (old, content) = self.history.lock().unwrap().get(n)?;
-        let facts = self.act("load", json!([{ "name": "model", "content": content }])).await?;
-        self.live.lock().unwrap().facts = facts;
-        self.work(|work| {
-            work.stage = old.stage.clone();
-            // Going back before an approval takes that approval back too.
-            for stage in &STAGES[rank(&old.stage)..] { work.approved.remove(*stage); }
-            work.waiting = None;
-        })?;
-        self.dress().await;
-        let _ = self.act("frame", json!([])).await;
-        self.note(format!("They went back to an earlier version of the model (no. {n}, \"{}\", stage {}). Everything after it is gone. Read the model again with bb_context before you change anything.", old.label, old.stage));
-        self.log("back", format!("Back to version {n}: {}", old.label));
-        self.soil("user", format!("@past.back|{n}"));
-        self.keep(None, None).await;
-        self.save_desk();
-        self.changed();
-        Ok(())
+    /// Is what stands in Blockbench another model than this version?
+    pub async fn differs(&self, from: Option<u32>) -> bool {
+        self.keep().await != from
     }
-    /// The finished model as a file.
-    pub async fn model(&self) -> Answer<Vec<u8>> {
-        self.keep(None, None).await;
-        fs::read(self.folder.join("model.bbmodel")).map_err(|_| t("error.noModel"))
+    /// Gives the model as it is now a name in the row of versions.
+    pub async fn entitle(&self, title: &str) -> Option<u32> {
+        let kept = self.keep().await;
+        let mut history = self.history.lock().unwrap();
+        let n = kept.or_else(|| history.entries.last().map(|entry| entry.n))?;
+        let entry = history.entries.iter_mut().find(|entry| entry.n == n)?;
+        (entry.title, entry.keep) = (title.into(), true);
+        let _ = history.save();
+        Some(n)
     }
 
     // ---- called by this session's AI
 
-    /// Every tool call passes here, so that the desk knows what is happening and holds the order of approval.
+    /// Every tool call passes here, so that the desk knows what is happening and keeps the stages in order.
     pub async fn call(self: &Arc<Self>, name: &str, args: Value, writes: bool) -> Value {
         match name {
             "desk_task" => return self.task().unwrap_or_else(|problem| text(problem, true)),
             "desk_references" => return self.references(args["ref"].as_str()).unwrap_or_else(|problem| text(problem, true)),
+            "desk_plan" => return self.plan(&args).unwrap_or_else(|problem| text(problem, true)),
+            "desk_progress" => return self.progress(&args),
+            "desk_script" => return Box::pin(self.script(&args)).await,
             "desk_submit" => return self.submit(&args).await.unwrap_or_else(|problem| text(problem, true)),
             _ => {}
         }
-        let gate = self.desk(|desk| {
-            let in_order = desk.data.in_order;
-            let work = desk.work(&self.slot);
-            if writes && let Some(waiting) = &work.waiting {
-                return Err(format!("The user is looking at the {} you handed in. Nothing may change until they answer. End your turn; their answer comes as the next message.", waiting.stage));
+        if self.running.load(SeqCst) {
+            if writes && self.submitted.lock().unwrap().is_some() { return text("You have handed this in. End your turn: the answer comes as the next message.", true) }
+            let Ok((stage, finished)) = self.work(|work| (work.stage.clone(), work.job.finished)) else { return text("The user has removed this model. Stop here.", true) };
+            if let Some(wanted) = later(name) && !finished && rank(wanted) > rank(&stage) {
+                return text(format!("{name} belongs to the {wanted} stage. The work is in the {stage} stage: finish it, look at it, hand it in with desk_submit and end your turn."), true);
             }
-            match later(name) {
-                Some(stage) if in_order && rank(stage) > rank(&work.stage) => Err(format!("{name} belongs to the {stage} stage, and the user approves in order. The work is in the {} stage: finish it, look at it, hand it in with desk_submit and end your turn.", work.stage)),
-                _ => Ok(()),
-            }
-        });
-        match gate {
-            Ok(Ok(())) => {}
-            Ok(Err(refusal)) => return text(refusal, true),
-            Err(_) => return text("The user has closed this desk. Stop here.", true),
         }
-        // Right after the start, or while the page is being reloaded.
-        for _ in 0..80 {
-            if self.live.lock().unwrap().blockbench == "ready" { break }
-            sleep(Duration::from_millis(100)).await;
-        }
-        let Some(frame) = self.frame() else {
-            return text("Blockbench is not open. It runs in the BlockWebAI page: ask the user to open that page, then try again.", true);
-        };
+        // Right after the start, or when the page was loaded again: the new one is asked for a new Blockbench.
+        let _ = timeout(Duration::from_secs(60), self.ready()).await;
+        let Some(frame) = self.frame() else { return text("Blockbench is not open. It runs in the BlockWebAI window, which was closed. End your turn.", true) };
         let label = args["label"].as_str().map(str::to_string);
-        {
-            let mut live = self.live.lock().unwrap();
-            live.tool = Some(json!({ "name": name, "label": label, "since": now() }));
-            if live.ai == "off" { live.ai = "outside" }
-        }
+        self.live.lock().unwrap().tool = Some(json!({ "name": name, "label": label, "since": now() }));
         self.changed();
         let result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
         let ok = result.as_ref().is_ok_and(|result| result["isError"] != true);
-        {
-            let mut live = self.live.lock().unwrap();
-            live.tool = None;
-            live.calls += 1;
+        self.live.lock().unwrap().tool = None;
+        // Notes, ramps and the hand it lies in change nothing that the picture shows.
+        let quiet = ["bb_waive", "bb_brief", "bb_reference", "bb_target", "bb_palette", "bb_display"].contains(&name);
+        if writes && ok {
+            if !quiet { self.matched.store(false, SeqCst) }
+            self.soil("ai", label.filter(|label| !label.is_empty()).unwrap_or_else(|| format!("@step.{name}")));
         }
-        if writes && ok { self.soil("ai", label.filter(|label| !label.is_empty()).unwrap_or_else(|| format!("@step.{name}"))) }
+        if name == "bb_match" && ok { self.matched.store(true, SeqCst) }
         self.changed();
+        // A tool that never comes back holds everything that follows: the AI cannot help itself out of that, the desk can.
+        if result.as_ref().map_or(true, |result| result["isError"] == true && result.to_string().contains("did not answer within")) && !self.closed.load(SeqCst) && self.frame().is_some_and(|now| Arc::ptr_eq(&now, &frame)) {
+            let since = Instant::now();
+            return if frame.ask(json!({ "act": "facts", "args": [] }), PATIENCE).await.is_ok() {
+                if writes { self.soil("ai", format!("@step.{name}")) }
+                text(format!("{name} took long and is through now, {} seconds later. Look with bb_context what it has done before you repeat it, and give it smaller pieces.", since.elapsed().as_secs() + 30), false)
+            } else {
+                self.log("problem", format!("{name} did not come back. Blockbench starts anew."));
+                self.lost(Some(&frame));
+                let back = timeout(Duration::from_secs(120), self.bench()).await.is_ok_and(|back| back.is_ok());
+                text(if back { format!("Blockbench got stuck in {name} and was started anew with the model as it was last saved, seconds before. What bb_reference and bb_brief knew is gone: call them again if you need them. Look with bb_context, and do not repeat the same call: reach the goal in another way.") } else { "Blockbench got stuck and did not come back. End your turn.".into() }, true)
+            };
+        }
         let mut result = result.unwrap_or_else(|problem| text(format!("{problem} The change may or may not have been made: call bb_context before repeating it."), true));
         let news = std::mem::take(&mut *self.unread.lock().unwrap());
-        if !news.is_empty() && let Some(content) = result["content"].as_array_mut() {
-            content.insert(0, json!({ "type": "text", "text": format!("FROM THE USER, through the desk:\n- {}", news.join("\n- ")) }));
-        }
+        if !news.is_empty() && let Some(content) = result["content"].as_array_mut() { content.insert(0, words(format!("FROM THE USER:\n- {}", news.join("\n- ")))) }
         result
     }
     fn task(&self) -> Answer {
         self.unread.lock().unwrap().clear();
         self.desk(|desk| {
-            *self.told.lock().unwrap() = Some(desk.data.brief.clone());
             let work = desk.work(&self.slot).clone();
-            let data = &desk.data;
-            let order: Vec<String> = STAGES.iter().map(|name| {
-                let state = if work.approved.contains_key(*name) { "approved" }
-                    else if work.waiting.as_ref().is_some_and(|waiting| waiting.stage == *name) { "handed in, the user has not answered yet" }
-                    else if *name != work.stage { "not yet" }
-                    else if work.sent_back.as_deref() == Some(name) { "sent back, fix what the user says below and hand it in again" }
-                    else { "you are here" };
-                format!("{name}: {state}")
-            }).collect();
+            let (data, job) = (&desk.data, &work.job);
             let list = |lines: Vec<String>| lines.into_iter().map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n");
-            let mut parts = vec![
-                format!("# Task, in the user's words\n{}", if data.brief.trim().is_empty() { if data.refs.is_empty() { "(empty: ask the user in the conversation what they want)" } else { "(no words. Make what the references show.)" } } else { &data.brief }),
-                format!("# Name of the desk\n{}", data.name),
-                format!("# Target\n{}", if data.target.is_empty() { "The user has not chosen one. If the task leaves it open, decide yourself and say so in the summary of your first hand-in.".into() } else { format!("{} (for bb_project), chosen by the user", data.target) }),
-                format!("# Stages\n{}{}\nIn the words of bb_brief: shape is brief to form, texture is uv to texture, animation is the rest up to final. Where a bb_ tool tells you to move on, this order still holds.", order.join("\n"), if data.in_order { "" } else { "\nThe user does not insist on the order: go through on your own and hand in the finished model as animation." }),
-            ];
-            if !work.notes.is_empty() { parts.push(format!("# What the user has said since\n{}", list(work.notes.iter().map(|note| note.text.clone()).collect()))) }
-            let mut said: Vec<String> = work.log.iter().rev().filter(|line| line.kind == "handed in").take(3).map(|line| line.text.clone()).collect();
-            said.reverse();
-            if !said.is_empty() { parts.push(format!("# What was handed in so far, by you or an AI before you\n{}", list(said))) }
-            if STAGES.iter().all(|name| work.approved.contains_key(*name)) { parts.push("Everything is approved: change nothing unless the user asks for it.".into()) }
-            parts.push(format!("# References on the desk\n{}", if data.refs.is_empty() { "none".into() } else {
-                format!("{}\nLook at them with desk_references before you design.", list(data.refs.iter().map(|item| format!("{} ({}, {} marks) id {}", item.name, if item.kind == "model" { "3D file" } else { "picture" }, item.marks.len(), item.id)).collect()))
-            }));
-            parts.push("Write to the user in the language of the task and of their own messages, also in desk_submit. Fixed lines of the desk are always English.".into());
+            let mut parts = vec![format!("# Task\n{}", if !data.brief.trim().is_empty() { data.brief.clone() } else if data.refs.is_empty() { format!("Make this: {}", data.name) } else { "Make what the picture shows, as a finished Minecraft model of the highest quality you can reach. The user has written nothing more, and nobody will answer questions: decide yourself.".into() })];
+            if !job.wish.is_empty() { parts.push(format!("# The user's wish\n{}", job.wish)) }
+            if !job.changes.is_empty() { parts.push(format!("# What to change now, picked by the user on the model\n{}\nChange this and nothing else.", list(job.changes.iter().map(|change| change.wish.clone()).collect()))) }
+            if !job.parts.is_empty() { parts.push(format!("# Main parts, as they were read off the picture\n{}", list(job.parts.iter().map(|part| if part.bones.is_empty() { part.name.clone() } else { format!("{} (bones: {})", part.name, part.bones.join(", ")) }).collect()))) }
+            if !job.plan.is_empty() { parts.push(format!("# Your own full request, from the picture\n{}", job.plan)) }
+            parts.push(format!("# Target\n{}", if data.target.is_empty() { job.made.told() } else { format!("{} (for bb_project)", data.target) }));
+            parts.push(if job.finished { "# Where the work stands\nThe model is finished and stands in Blockbench. When the changes are made, desk_submit with stage change.".into() } else {
+                let order: Vec<String> = STAGES.iter().map(|name| format!("{name}: {}", if work.approved.contains_key(*name) { "done" } else if *name == work.stage { "you are here" } else { "not yet" })).collect();
+                format!("# Where the work stands\n{}\nIn the words of bb_brief: shape is brief to form, texture is uv to texture, animation is the rest up to final. Where a bb_ tool tells you to move on, this order still holds.", order.join("\n"))
+            });
+            let found: Vec<String> = job.lines.get(&work.stage).into_iter().flatten().map(|line| format!("{} {}", line.saw, line.does)).collect();
+            if !found.is_empty() && !job.finished { parts.push(format!("# What the second look found in this stage so far\n{}", list(found))) }
+            if !work.notes.is_empty() { parts.push(format!("# What the user has said on the way\n{}", list(work.notes.iter().map(|note| note.text.clone()).collect()))) }
+            parts.push(format!("# Pictures and 3D files\n{}", if data.refs.is_empty() { "none".into() } else { format!("{}\nLook at them with desk_references before anything else.", list(data.refs.iter().map(|item| format!("{} ({})", item.name, if item.kind == "model" { "3D file" } else { "picture" })).collect())) }));
+            parts.push(format!("Texts that the user reads (names of parts, lines for desk_progress, summaries) are in {}, short and in everyday words.", lang::name()));
             text(parts.join("\n\n"), false)
         })
     }
@@ -456,158 +568,161 @@ impl Session {
         let (refs, folder) = self.desk(|desk| (desk.data.refs.clone(), desk.refs()))?;
         let none = refs.is_empty();
         let refs: Vec<_> = refs.into_iter().filter(|item| wanted.is_none_or(|wanted| item.name == wanted || wanted.contains(&item.id))).collect();
-        if refs.is_empty() { return Ok(text(if none { "There is no reference on the desk." } else { "No reference has that id. Call it without ref to see all." }, false)) }
+        if refs.is_empty() { return Ok(text(if none { "There is no picture." } else { "None has that name. Call it without ref to see all." }, false)) }
         let mut content = vec![];
         for item in refs {
             let picture = item.kind == "picture";
             let mut lines = vec![format!("## {}", item.name), format!("file for {}: {}", if picture { "bb_reference" } else { "bb_mesh" }, crate::door::outside(&folder.join(&item.file)))];
-            if let (true, Some([w, h])) = (picture, item.size) { lines.push(format!("{w} x {h} pixels")) }
-            for mark in &item.marks {
-                let place = match item.size {
-                    Some([w, h]) if mark.view.is_none() => {
-                        let [x, y, bw, bh] = mark.area;
-                        format!(", box x {:.0} to {:.0}, y {:.0} to {:.0} in picture pixels", x * w, (x + bw) * w, y * h, (y + bh) * h)
-                    }
-                    _ => String::new(),
-                };
-                lines.push(format!("mark {}: {}{place}", mark.n, if mark.note.is_empty() { "(no note)" } else { &mark.note }));
-            }
-            content.push(json!({ "type": "text", "text": lines.join("\n") }));
-            if picture { content.push(shown(&folder.join(item.sheet.as_ref().unwrap_or(&item.file)), 1024)) }
-            for mark in &item.marks {
-                let Some(file) = mark.view.as_ref().or(mark.crop.as_ref()) else { continue };
-                content.push(json!({ "type": "text", "text": format!("Mark {}{}:", mark.n, if mark.note.is_empty() { String::new() } else { format!(", {}", mark.note) }) }));
-                content.push(shown(&folder.join(file), 640));
-            }
+            for mark in item.marks.iter().filter(|mark| !mark.note.is_empty()) { lines.push(format!("mark {}: {}", mark.n, mark.note)) }
+            content.push(words(lines.join("\n")));
+            if picture { content.push(shown(&folder.join(item.sheet.as_ref().unwrap_or(&item.file)), 1400)) }
         }
         Ok(json!({ "content": content }))
     }
-    async fn submit(&self, args: &Value) -> Answer {
-        let stage = args["stage"].as_str().filter(|stage| STAGES.contains(stage)).ok_or("stage must be one of shape, texture, animation.")?;
-        let summary = args["summary"].as_str().unwrap_or("").to_string();
-        let (in_order, at, busy) = self.desk(|desk| {
-            let work = desk.work(&self.slot);
-            let (at, busy) = (work.stage.clone(), work.waiting.is_some());
-            (desk.data.in_order, at, busy)
+    /// The AI has looked at the picture and says what it sees.
+    fn plan(&self, args: &Value) -> Answer {
+        let plan = args["request"].as_str().unwrap_or("").trim().to_string();
+        if plan.chars().count() < 200 { return Err("The request is too thin. Write it the way a demanding customer with the picture in hand would: every main part with its form, proportion and depth, what runs in curves, what is sharp, materials and colours, what glows, what moves, how much detail.".into()) }
+        let parts = parts_in(&args["parts"]);
+        if parts.len() < 2 { return Err("Name the main parts, two at least.".into()) }
+        let name = args["name"].as_str().unwrap_or("").trim().chars().take(40).collect::<String>();
+        self.desk(|desk| {
+            let named = desk.work(&self.slot).job.named || name.is_empty();
+            if !named && self.slot == "A" { desk.data.name = name.clone() }
+            let job = &mut desk.work(&self.slot).job;
+            if !named && self.slot != "A" { job.name = name.clone() }
+            (job.parts, job.plan) = (parts, plan);
+            if job.made.kind.is_empty() && let Some(kind) = args["kind"].as_str().filter(|kind| KINDS.contains(kind)) { job.made.kind = kind.into() }
         })?;
-        if busy { return Err("Something is already with the user. End your turn; their answer comes as the next message.".into()) }
-        if in_order && rank(stage) > rank(&at) { return Err(format!("Hand in the {at} first.")) }
-        let facts = self.act("facts", json!([])).await.map_err(|_| "Blockbench is not open. Ask the user to open the BlockWebAI page.")?;
-        if number(&facts, "cubes") == 0 { return Err("There is no model in Blockbench yet.".into()) }
-        self.soil("ai", format!("@past.handedIn.{stage}"));
-        let entry = self.keep(Some(stage), None).await;
-        let _ = self.act("frame", json!([])).await;
-        self.log("handed in", &summary);
-        self.work(|work| work.waiting = Some(Waiting { stage: stage.into(), summary, at: now(), n: entry.map(|entry| entry.n) }))?;
         self.save_desk();
         self.changed();
-        self.app.push("attention", json!({ "slot": self.slot, "stage": stage }));
-        Ok(text(format!("The {stage} is with the user now. Change nothing until they answer. In a conversation, end your turn with one short sentence: the answer comes as the next message."), false))
+        Ok(text("Noted. The user sees the parts. Now build the shape, part by part: before each one desk_progress with its name.", false))
     }
-
-    // ---- done by the user
-
-    pub async fn decide(self: &Arc<Self>, approve: bool, said: &str) -> Answer<()> {
-        let said = said.trim();
-        // Taken at once, so that two devices cannot answer the same question.
-        let Some(waiting) = self.work(|work| work.waiting.take())? else { return Ok(()) };
-        let stage = waiting.stage.as_str();
-        let name = stage[..1].to_uppercase() + &stage[1..];
-        let extra = if said.is_empty() { String::new() } else { format!(" {said}") };
-        let message;
-        if approve {
-            self.keep(None, Some(stage)).await;
-            let next = STAGES.get(rank(stage) + 1);
-            self.work(|work| {
-                work.approved.insert(stage.into(), now());
-                work.sent_back = None;
-                if let Some(next) = next { work.stage = (*next).into() }
-            })?;
-            message = format!("{name} approved.{extra} {}", next.map_or("The model is finished, change nothing else.".into(), |next| format!("Go on with the {next}.")));
-            self.note(format!("They approved the {stage}.{}", if said.is_empty() { String::new() } else { format!(" They said: \"{said}\"") }));
-            self.log("approved", format!("{name} approved.{extra}"));
-        } else {
-            self.work(|work| {
-                work.stage = stage.into();
-                work.sent_back = Some(stage.into());
-            })?;
-            message = format!("{name} not approved yet: {} Hand it in again when that is fixed.", if said.is_empty() { "look again and fix what you see." } else { said });
-            self.note(format!("They sent the {stage} back: \"{}\"", if said.is_empty() { "look again and fix it" } else { said }));
-            self.log("sent back", if said.is_empty() { "Look again." } else { said });
-        }
-        self.dress().await;
-        self.save_desk();
-        // Typed to the AI, it need not hear it a second time.
-        if self.say(&message) { self.unread.lock().unwrap().clear() }
-        self.changed();
-        Ok(())
-    }
-    /// A line from the user, with the parts they have selected in Blockbench.
-    pub fn message(self: &Arc<Self>, said: &str, with_selection: bool) -> Answer<bool> {
-        let parts: Vec<String> = if with_selection { self.live.lock().unwrap().selection.as_array().into_iter().flatten().filter_map(|item| item["ref"].as_str().map(Into::into)).collect() } else { vec![] };
-        let full = if parts.is_empty() { said.to_string() } else { format!("{said} (parts I selected in Blockbench: {})", parts.join(", ")) };
-        // Writing to the AI is an answer: it may work on again.
-        let answered = self.work(|work| work.waiting.take().is_some())?;
-        self.log("user", &full);
-        self.live.lock().unwrap().user_edits = 0;
-        let sent = self.say(&full);
-        if answered || !sent { self.note(format!("They {}: \"{full}\"", if answered { "answered the hand-in with" } else { "wrote" })) }
-        if sent { self.unread.lock().unwrap().clear() }
-        self.save_desk();
-        self.changed();
-        Ok(sent)
-    }
-    /// Types a line into the AI's own window and sends it, as the user would.
-    fn say(self: &Arc<Self>, line: &str) -> bool {
-        let typed = format!("\x1b[200~{}\x1b[201~", line.chars().filter(|c| *c == '\n' || !c.is_control()).collect::<String>());
-        if !self.terminal.lock().unwrap().write(typed.as_bytes()) { return false }
-        let session = self.clone();
-        tokio::spawn(async move {
-            sleep(Duration::from_millis(250)).await;
-            session.terminal.lock().unwrap().write(b"\r");
+    fn progress(&self, args: &Value) -> Value {
+        let word = |name: &str| args[name].as_str().unwrap_or("").trim().chars().take(140).collect::<String>();
+        let (part, line) = (word("part"), word("line"));
+        self.set(|work| {
+            let job = &mut work.job;
+            // Starting the next part says that the one before stands.
+            let before = std::mem::replace(&mut job.busy, part.clone());
+            if !before.is_empty() && before != part && !job.ready.contains(&before) { job.ready.push(before) }
+            job.ready.retain(|name| *name != part);
+            if !line.is_empty() { add_line(job, &work.stage, String::new(), line) }
         });
-        true
+        text("ok", false)
     }
-    /// The user has changed the task while the AI was at work.
-    pub fn tell_task(self: &Arc<Self>) -> Answer<()> {
-        let brief = self.desk(|desk| desk.data.brief.clone())?;
-        *self.told.lock().unwrap() = Some(brief);
-        self.message("I changed the task. Read it again with desk_task and go by the new text.", false)?;
-        Ok(())
+    /// Runs what the AI has calculated and hands the result to a tool.
+    async fn script(self: &Arc<Self>, args: &Value) -> Value {
+        if let Some(library) = args["library"].as_str() { *self.library.lock().unwrap() = library.into() }
+        let (library, code) = (self.library.lock().unwrap().clone(), args["code"].as_str().unwrap_or("").to_string());
+        // A script may not take the whole program with it, however deep it goes.
+        let (say, heard) = tokio::sync::oneshot::channel();
+        let _ = std::thread::Builder::new().stack_size(32 << 20).spawn(move || say.send(crate::script::run(&library, &code)));
+        let (value, printed) = match timeout(Duration::from_secs(30), heard).await {
+            Ok(Ok(Ok(result))) => result,
+            Ok(Ok(Err(problem))) => return text(problem, true),
+            _ => return text("The script took longer than 30 seconds. Split it: one part of the model at a time.", true),
+        };
+        let Some(tool) = args["tool"].as_str() else {
+            let value = value.map(|value| value.to_string().chars().take(8000).collect::<String>()).unwrap_or_else(|| "nothing returned".into());
+            return text(if printed.is_empty() { value } else { format!("{printed}\n{value}") }, false);
+        };
+        if !tool.starts_with("bb_") { return text("tool must be one of the bb_ tools.", true) }
+        let calls = match value {
+            Some(Value::Array(all)) if all.iter().all(Value::is_object) && !all.is_empty() => all,
+            Some(one) if one.is_object() => vec![one],
+            _ => return text(format!("The script returned nothing that {tool} could take: return an object with its arguments."), true),
+        };
+        let mut content = vec![];
+        if !printed.is_empty() { content.push(words(printed)) }
+        let (count, writes) = (calls.len(), self.app.writers.contains(tool));
+        for (n, call) in calls.into_iter().take(20).enumerate() {
+            let result = self.call(tool, call, writes).await;
+            if count > 1 { content.push(words(format!("Call {} of {count}:", n + 1))) }
+            content.extend(result["content"].as_array().cloned().unwrap_or_default());
+            if result["isError"] == true { return json!({ "content": content, "isError": true }) }
+        }
+        json!({ "content": content })
     }
-    pub async fn pause(&self, on: bool) -> Answer<()> {
-        self.live.lock().unwrap().paused = on;
+    async fn submit(&self, args: &Value) -> Answer {
+        let finished = self.job(|job| job.finished)?;
+        let stage = args["stage"].as_str().filter(|stage| *stage == "change" || STAGES.contains(stage)).ok_or("stage must be one of shape, texture, animation, change.")?;
+        let summary = args["summary"].as_str().unwrap_or("").trim().to_string();
+        let at = self.work(|work| work.stage.clone())?;
+        if !finished && stage != at { return Err(format!("The work is in the {at} stage. Hand that in first.")) }
+        let facts = self.act("facts", json!([])).await.map_err(|_| "Blockbench is not open. End your turn.")?;
+        if number(&facts, "cubes") == 0 { return Err("There is no model in Blockbench yet.".into()) }
+        // Whoever has a picture looks at both side by side first. Twice is enough: a thing seen at an angle may not fit it.
+        let picture = self.desk(|desk| desk.data.refs.iter().any(|item| item.kind == "picture"))?;
+        if picture && stage == "shape" && !self.matched.load(SeqCst) && self.refused.fetch_add(1, SeqCst) < 2 {
+            return Err("Not yet: the model has changed since you last laid it beside the picture. Call bb_match (bb_reference first if you have not), look at both, and repair every difference that a person would notice, large ones first: width, length, direction of each part, missing hooks and points. Look also at how the outline is made: no steps where the picture is smooth, nothing loose. Then hand it in.".into());
+        }
+        let parts = parts_in(&args["parts"]);
+        self.refused.store(0, SeqCst);
+        self.set(|work| {
+            let job = &mut work.job;
+            if !parts.is_empty() { job.parts = parts }
+            job.busy.clear();
+            job.ready = job.parts.iter().map(|part| part.name.clone()).collect();
+        });
+        self.log("handed in", &summary);
+        if self.running.load(SeqCst) { *self.submitted.lock().unwrap() = Some(Submission { stage: stage.into(), summary }) } else {
+            // Somebody talks to this AI in the terminal: nobody else looks at it, so it goes on by itself.
+            self.entitle(&stage_title(stage)).await;
+            if let Some(next) = STAGES.get(rank(stage) + 1).filter(|_| stage != "change") { self.set(|work| work.stage = (*next).into()) }
+            self.dress().await;
+            return Ok(text(format!("The {stage} is kept as a version. Ask the user what they think, or go on."), false));
+        }
+        Ok(text(format!("The {stage} is handed in. Change nothing more and end your turn now with one short sentence. The answer comes as the next message."), false))
+    }
+    pub fn take_submission(&self) -> Option<Submission> {
+        self.submitted.lock().unwrap().take()
+    }
+    pub fn began_talk(&self, talk: &str, model: &str) {
+        let _ = self.job(|job| job.talk = talk.into());
+        self.live.lock().unwrap().model = model.into();
+        self.save_desk();
         self.changed();
-        if self.frame().is_some() { self.act("pause", json!([on])).await?; }
-        Ok(())
+    }
+    pub fn checking(&self, on: bool) {
+        self.live.lock().unwrap().checking = on;
+        self.changed();
+    }
+    /// Gives a stage its place in the row of versions.
+    pub async fn pass(&self, stage: &str) -> Option<u32> {
+        self.entitle(&stage_title(stage)).await
+    }
+    pub fn picture(&self, name: &str) -> Option<Value> {
+        let path = self.desk(|desk| desk.data.refs.iter().find(|item| item.name == name).map(|item| desk.refs().join(&item.file))).ok()??;
+        Some(shown(&path, 1100)).filter(|picture| picture["type"] == "image")
     }
 
-    // ---- the AI program
+    // ---- an AI in the terminal of the expert view
 
     pub fn start_ai(self: &Arc<Self>, kind: &str, size: Size) -> Answer<()> {
         if self.terminal.lock().unwrap().running() { return Ok(()) }
-        self.work(|work| work.ai = kind.into())?;
-        self.save_desk();
-        // Claude Code reads the one, Codex the other. Only in this folder: the user's own settings and skills stay as they are.
-        let guide = format!("{GUIDE}\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or(""));
-        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), &guide).map_err(crate::util::say(t("error.sessionFolder")))? }
+        if self.running.load(SeqCst) { return Err(t("error.busyAlone")) }
+        self.write_guide()?;
         let command = ai::command(kind, &self.app, self)?;
         let session = self.clone();
-        ai::start(self, command, size, move |code| {
-            session.app.push("terminal", json!({ "slot": session.slot, "data": format!("\r\n\x1b[2m{}\x1b[0m\r\n", lang::with("program.ended", "code", code)) }));
-            let mut live = session.live.lock().unwrap();
-            live.ai = "off";
-            live.tool = None;
-            drop(live);
+        ai::start(&self.app, &self.id, &self.terminal, command, size, move |code| {
+            session.app.push("terminal", json!({ "id": session.id, "data": format!("\r\n\x1b[2m{}\x1b[0m\r\n", lang::with("program.ended", "code", code)) }));
+            session.live.lock().unwrap().ai = "off";
             session.changed();
         })?;
-        *self.told.lock().unwrap() = self.desk(|desk| desk.data.brief.clone()).ok();
         self.live.lock().unwrap().ai = "on";
         self.changed();
         Ok(())
     }
+    /// Claude Code reads the one, Codex the other. Only in this folder: the user's own settings and skills stay as they are.
+    pub fn write_guide(&self) -> Answer<()> {
+        let guide = format!("{GUIDE}\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or(""));
+        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), &guide).map_err(crate::util::say(t("error.sessionFolder")))? }
+        Ok(())
+    }
 
     pub async fn close(&self) {
+        self.halt.notify_waiters();
         self.put_away().await;
         self.closed.store(true, SeqCst);
         self.stirred.notify_one();
@@ -615,8 +730,27 @@ impl Session {
     }
 }
 
+fn newest_at(versions: &[Value]) -> u64 {
+    versions.last().and_then(|version| version["at"].as_u64()).unwrap_or(0)
+}
+fn parts_in(list: &Value) -> Vec<crate::store::Part> {
+    let mut parts: Vec<crate::store::Part> = serde_json::from_value(list.clone()).unwrap_or_default();
+    parts.retain(|part| !part.name.trim().is_empty());
+    parts.truncate(12);
+    parts
+}
+/// The newest few of a stage are enough to follow it.
+pub fn add_line(job: &mut Job, stage: &str, saw: String, does: String) {
+    let lines = job.lines.entry(stage.into()).or_default();
+    // What it is doing now takes the place of what it was doing before.
+    if saw.is_empty() { lines.retain(|line| !line.saw.is_empty()) }
+    lines.push(crate::store::Line { saw, does });
+    let extra = lines.len().saturating_sub(5);
+    lines.drain(..extra);
+}
+
 /// A picture for the AI, not larger than it can use.
-fn shown(path: &std::path::Path, limit: u32) -> Value {
+pub fn shown(path: &std::path::Path, limit: u32) -> Value {
     let picture = image::ImageReader::open(path).ok().and_then(|reader| reader.with_guessed_format().ok()).and_then(|reader| reader.decode().ok());
     let Some(mut picture) = picture else { return json!({ "type": "text", "text": "(open the file with bb_reference to see it)" }) };
     if picture.width().max(picture.height()) > limit { picture = picture.resize(limit, limit, image::imageops::FilterType::Triangle) }
@@ -632,23 +766,63 @@ pub fn writers(tools: &Value) -> HashSet<String> {
     tools.as_array().into_iter().flatten().filter(|tool| tool["annotations"]["readOnlyHint"] != true).filter_map(|tool| tool["name"].as_str().map(Into::into)).collect()
 }
 
+/// How long Blockbench may be busy with one thing before it counts as stuck.
+const PATIENCE: Duration = Duration::from_secs(90);
+
 const GUIDE: &str = r#"# Modelling desk
 
-You build a Minecraft model in the user's Blockbench, which they see beside this conversation. All work goes through the
-tools of the "blockbench" server. This folder is only for files that those tools read or write.
+You turn a picture or a few words into a finished Minecraft model, alone. The user has given it to you and does something
+else meanwhile: nobody answers questions, nobody approves on the way. Everything goes through the tools of the
+"blockbench" server. No file edits, no shell, no web.
 
-1. desk_task, then desk_references. Judge the pictures yourself; the user's marks say what matters to them.
-2. Build the shape. The user judges it as clay (bb_look show clay), where only planes keep their see-through pixels. Look at
-   it from several sides, fix it, then desk_submit with stage shape and end your turn.
-3. Go on with texture and then animation only when the user has approved the stage before.
-4. The user may write to you at any time, change the model by hand, or go back to an earlier version. Tool answers tell you.
-   What they changed is a decision: build on it.
+1. **Look.** desk_task, then desk_references. Look long. Then desk_plan: the main parts, and the full request that a
+   demanding customer would have written for this picture. This request decides the quality, so spend thought on it:
+   - each main part: its outline, its proportion to the whole, which way it bends, where it is widest, how deep it is
+   - what runs in curves (claws, hooks, horns, sabres), what is straight, what comes to a point, what has a sharp edge
+   - what makes this one itself: the two or three things a person would name
+   - materials with their colours, dark to light; where light falls; what glows; what would move
+   - how much detail: go by the picture, not by a number a tool suggests. Many scales, claws, chains and ornaments mean
+     detail showpiece in bb_brief with limits.cubes up to 400; 150 to 400 cubes are right for a rich weapon. A plain
+     object stays plain.
+   Where a tool or its guide says to ask or show the user: decide yourself, as a careful craftsman would.
+2. **Shape.** First bb_project with the target that desk_task names, then bb_reference (it cuts the thing out and turns it upright), bb_brief, then build part by part, the large
+   forms first. Say each part with desk_progress. The eye goes first to HOW an outline is made:
+   - A smooth curve is a few long cubes, each turned a little more than the one before and overlapping it, thinner
+     towards the tip. Never a staircase of small unturned cubes, never a row of finger joints. bb_trace is a quick start;
+     where its result has steps or crumbs in bb_look, throw that part away and build it with desk_script. Steps are right
+     only when the user asks for pixel style.
+   - A claw or horn: one bend, thick at the root, pointed at the end, 3 to 6 cubes.
+   - A blade is thicker in the middle and thin at the edge: a core and thinner, turned bevels, not a stack of flat plates.
+   - A grip is deep as well as wide. Guards, rings and heads wrap around, they are not pictures glued on a plate.
+   - No crumbs: nothing floats, nothing is a lone tiny cube, nothing flickers in the same plane.
+   Left and right are the model's own: what stands left in the picture is its right side.
+   Calculate, do not guess. desk_script brings helpers for what every model needs, and hands their cubes straight to
+   bb_build (always with exact: true, they are smooth because they are not rounded):
+   - const at = grid(middle, bottom, scale) turns columns and rows of bb_reference into model pixels
+   - cover(name, bone, outline, depth) fills an outline with turned cubes, flush at the edge. A blade: cover(o, 0.5), then
+     cover(shrink(o, 1.5), 1.4) and cover(shrink(o, 3), 2.2) make it thin at the edge and thick in the middle
+   - claw(name, bone, [[x, y, z, width], ..]) for claws, horns, tails, vines; end with width 0.35, that is a sharp point
+   - ring(..), between(name, bone, a, b, width, depth) for bars in any direction, smooth(points) for curves
+   A tool that asks for whole pixels or thicker cubes there (geo.subpixel, geo.budget) is wrong for these models.
+   Bones: one for every main part, with plain names, because the user points at them later.
+   After every big step bb_match (picture and model side by side) and bb_look from the side and at an angle. Repair the
+   largest difference first. Then desk_submit shape, with the parts and their bones.
+3. **Texture.** Paint what the picture shows. A surface that is one thing (a blade, a head) carries ONE drawing that runs on
+   over all its cubes: veins, scales, cracks and light do not stop at the border of a cube, and no cube has a frame or a
+   gradient of its own. A rich picture wants 2 texture pixels to one model pixel (set it before you paint). Light comes
+   from one side. On GeckoLib models set bb_uv {"part": "*", "box_uv": false} before bb_uv pack, or thin turned cubes get
+   no pixels. bb_paint with space model and the steps from line(on, points, color, width) and patch(on, points, color) of
+   desk_script draws on over all cubes of a bone; at most 200 steps a call, and few enough that it takes seconds. Paint
+   side faces too. Fine lines, such as cracks and veins, are 1 or 2 texture pixels wide, joined up, fading at the ends. Glow goes into a glow mask. Compare with the picture, then desk_submit.
+4. **Movement.** Small and smooth, what fits the thing: fire flickers, chains swing, a gem pulses. Nothing that has no
+   reason to move, but something a person sees within a few seconds. Lightning, fire and smoke stay at the
+   edges and never cover the body: bb_effect with one plane and calm, colours from the picture. For something that is held, set with bb_display how it sits
+   in the hand, in the inventory and on the ground, and look at it. Then desk_submit animation.
 
-The desk saves the model by itself after every change. Save or export only when the user asks for a file.
+After desk_submit end your turn. The next message says what a second pair of eyes found, or sends you on. Take what they
+found seriously and repair it properly, not by a token change; keep what is good.
 
-Another AI may work on the same task beside you in its own Blockbench. You cannot see it, and it does not matter to you.
-Speak the user's language, briefly: the one in which the task is written and in which they write to you. The lines that the
-desk itself types, such as approvals, are always English and say nothing about their language. No file edits, no shell commands, no web searches.
+The desk saves by itself after every change. Do not save or export.
 "#;
 
 #[cfg(test)]
@@ -659,5 +833,11 @@ mod tests {
         let a = r#"{"meta":{"format_version":"5.0","creation_time":1},"elements":[1]}"#;
         assert_eq!(fingerprint(a), fingerprint(&a.replace(":1}", ":2}")));
         assert_ne!(fingerprint(a), fingerprint(&a.replace("[1]", "[2]")));
+    }
+    #[test]
+    fn what_it_does_now_replaces_what_it_did() {
+        let mut job = Job::default();
+        for (saw, does) in [("", "a"), ("", "b"), ("too thin", "c"), ("", "d")] { add_line(&mut job, "shape", saw.into(), does.into()) }
+        assert_eq!(job.lines["shape"].iter().map(|line| line.does.as_str()).collect::<Vec<_>>(), ["c", "d"]);
     }
 }

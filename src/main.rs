@@ -3,13 +3,17 @@
 
 mod ai;
 mod app;
+mod claude;
 mod devices;
 mod door;
 mod frame;
+mod keep;
 mod lang;
 mod launch;
 mod mac;
 mod mcp;
+mod run;
+mod script;
 mod session;
 mod store;
 mod util;
@@ -102,6 +106,7 @@ async fn run(args: &[String]) -> i32 {
     tokio::spawn(async move {
         let _ = tokio::task::spawn_blocking(ai::ask_versions).await;
         asking.refresh();
+        run::lead(asking).await;
     });
     if app.wants_network() && let Err(problem) = web::open_network(&app).await { eprintln!("{problem}") }
     show(&format!("http://127.0.0.1:{port}/#k={}", app.devices.key()), args);
@@ -111,7 +116,7 @@ async fn run(args: &[String]) -> i32 {
         () = deserted(app.clone()) => {}
         () = told_to_end() => {}
     }
-    let _ = timeout(Duration::from_secs(10), app.close_desk()).await;
+    let _ = timeout(Duration::from_secs(10), app.close()).await;
     let _ = fs::remove_file(&note);
     // The answer to “quit” is on its way.
     sleep(Duration::from_millis(150)).await;

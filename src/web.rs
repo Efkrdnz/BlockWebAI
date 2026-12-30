@@ -18,6 +18,7 @@ fn mime(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8", "js" => "text/javascript; charset=utf-8", "css" => "text/css; charset=utf-8", "json" => "application/json", "webmanifest" => "application/manifest+json",
         "svg" => "image/svg+xml", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", "ico" => "image/x-icon",
+        "bbmodel" => "application/json",
         "woff2" => "font/woff2", "woff" => "font/woff", "ttf" => "font/ttf", "wasm" => "application/wasm",
         _ => "application/octet-stream",
     }
@@ -61,7 +62,7 @@ async fn guard(State(door): State<Door>, ConnectInfo(from): ConnectInfo<SocketAd
     let bare = host.strip_suffix(&format!(":{}", door.app.port)).unwrap_or("");
     let name = match door.side {
         Side::Here if ["127.0.0.1", "localhost"].contains(&bare) => Some(Name::Main),
-        Side::Here if ["a.localhost", "b.localhost", "c.localhost"].contains(&bare) => Some(Name::Session),
+        Side::Here if bare.strip_suffix(".localhost").is_some_and(|letter| letter.len() == 1 && ("a"..="h").contains(&letter)) => Some(Name::Session),
         Side::Network(ip) if bare == ip.to_string() => Some(Name::Main),
         _ => None,
     };
@@ -154,30 +155,49 @@ async fn again(State(door): State<Door>, headers: HeaderMap) -> Response {
 }
 
 #[derive(Deserialize)]
-struct FileName { name: String }
-async fn add_reference(State(door): State<Door>, _: Known, Query(FileName { name }): Query<FileName>, body: Bytes) -> Response {
-    match door.app.add_reference(&name, &body) {
-        Ok(added) => Json(added).into_response(),
+struct New {
+    file: String,
+    #[serde(default)]
+    wish: String,
+    #[serde(default)]
+    quick: bool,
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    way: String,
+}
+/// One picture or 3D file is one model.
+async fn begin(State(door): State<Door>, _: Known, Query(New { file, wish, quick, kind, way }): Query<New>, body: Bytes) -> Response {
+    let name = file.rsplit(['/', '\\']).next().unwrap_or("").rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem).replace(['-', '_'], " ");
+    let name: String = name.trim().chars().take(40).collect();
+    let mut letters = name.chars();
+    let name: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
+    match door.app.begin(if name.is_empty() { "Model" } else { &name }, Some((&file, &body)), "", &wish, Some(quick), (&kind, &way)) {
+        Ok(id) => Json(json!({ "id": id })).into_response(),
         Err(problem) => (StatusCode::BAD_REQUEST, problem).into_response(),
     }
 }
 async fn desk_file(State(door): State<Door>, _: Known, Path(address): Path<String>) -> Response {
-    let folder = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.folder.clone());
-    let Some(data) = folder.and_then(|folder| std::fs::read(door::below(&folder, &address).ok()?).ok()) else { return StatusCode::NOT_FOUND.into_response() };
+    let Some(data) = door::below(&door.app.home.join("desks"), &address).ok().and_then(|path| std::fs::read(path).ok()) else { return StatusCode::NOT_FOUND.into_response() };
     // Named by a fresh number each, so they never change. Marked pictures do.
     let keep = if address.contains("/history/") { "private, max-age=86400" } else { "no-cache" };
     ([(header::CONTENT_TYPE, mime(&address)), (header::CACHE_CONTROL, keep), (header::CONTENT_SECURITY_POLICY, DROPPED)], data).into_response()
 }
-async fn model(State(door): State<Door>, _: Known, Path(slot): Path<String>) -> Response {
-    let session = door.app.sessions.lock().unwrap().get(&slot).cloned();
-    let name = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.data.name.clone()).unwrap_or_default();
-    let Some(session) = session else { return StatusCode::NOT_FOUND.into_response() };
-    match session.model().await {
-        Ok(data) => {
-            let name: String = format!("{name} {slot}.bbmodel").bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
-            ([(header::CONTENT_TYPE, "application/octet-stream".into()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"model.bbmodel\"; filename*=UTF-8''{name}"))], data).into_response()
-        }
-        Err(problem) => (StatusCode::NOT_FOUND, problem).into_response(),
+fn download(name: &str, ending: &str, data: Vec<u8>) -> Response {
+    let name: String = format!("{name}{ending}").bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
+    ([(header::CONTENT_TYPE, "application/octet-stream".into()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"model{ending}\"; filename*=UTF-8''{name}"))], data).into_response()
+}
+/// The version the user looks at, for Blockbench.
+async fn model(State(door): State<Door>, _: Known, Path(id): Path<String>) -> Response {
+    let Ok(session) = door.app.at(&id) else { return StatusCode::NOT_FOUND.into_response() };
+    let content = session.current().and_then(|n| session.version(n).ok());
+    match content { Some(content) => download(&door.app.name_of(&session).unwrap_or_default(), ".bbmodel", content.into_bytes()), None => text(StatusCode::NOT_FOUND, t("error.noModel")) }
+}
+/// The files for the game, for whoever has no mod on this computer or sits at a phone.
+async fn game_files(State(door): State<Door>, _: Known, Path(id): Path<String>) -> Response {
+    match door.app.packed(&id).await {
+        Ok((name, zip)) => download(&name, ".zip", zip),
+        Err(problem) => text(StatusCode::BAD_REQUEST, problem),
     }
 }
 
@@ -191,13 +211,11 @@ async fn frame_line(State(door): State<Door>, Query(Key { key }): Query<Key>, up
 struct Place { path: String, to: Option<String> }
 async fn files(State(door): State<Door>, Path((key, what)): Path<(String, String)>, Query(Place { path, to }): Query<Place>, body: Bytes) -> Response {
     let session = door.app.sessions.lock().unwrap().values().find(|session| session.hosting(&key)).cloned();
-    let refs = door.app.desk.lock().unwrap().as_ref().map(|desk| desk.refs());
-    let (Some(session), Some(refs)) = (session, refs) else { return StatusCode::FORBIDDEN.into_response() };
-    let roots = [session.folder.clone(), refs];
+    let Some(roots) = session.and_then(|session| session.open_roots()) else { return StatusCode::FORBIDDEN.into_response() };
     tokio::task::spawn_blocking(move || door::serve(&what, &path, to.as_deref(), body, &roots)).await.unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
-async fn ai_line(State(door): State<Door>, Path(slot): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
-    let session = door.app.sessions.lock().unwrap().get(&slot).cloned();
+async fn ai_line(State(door): State<Door>, Path(id): Path<String>, headers: HeaderMap, body: Bytes) -> Response {
+    let session = door.app.at(&id).ok();
     let Some(session) = session.filter(|session| same(&session.key, bearer(&headers))) else { return StatusCode::FORBIDDEN.into_response() };
     mcp::answer(&door.app, &session, &body).await
 }
@@ -205,6 +223,7 @@ async fn ai_line(State(door): State<Door>, Path(slot): Path<String>, headers: He
 async fn line(State(door): State<Door>, Known(device): Known, upgrade: WebSocketUpgrade) -> Response {
     upgrade.max_message_size(64 << 20).max_frame_size(64 << 20).on_upgrade(move |socket| talk(door.app, device, socket))
 }
+const BEAT: std::time::Duration = std::time::Duration::from_secs(15);
 /// One window, from hello to goodbye.
 async fn talk(app: Arc<App>, device: Device, socket: WebSocket) {
     let page = App::page_name();
@@ -212,16 +231,23 @@ async fn talk(app: Arc<App>, device: Device, socket: WebSocket) {
     let (out, mut outgoing) = mpsc::unbounded_channel::<String>();
     let end = Arc::new(Notify::new());
     let _ = out.send(json!({ "event": "hello", "data": { "page": page, "device": { "id": device.id, "name": device.name, "local": device.local, "type": device.types } } }).to_string());
-    app.clients.lock().unwrap().insert(page.clone(), Client { device: device.clone(), out: out.clone(), end: end.clone() });
+    app.clients.lock().unwrap().insert(page.clone(), Client { device: device.clone(), out: out.clone(), end: end.clone(), since: crate::util::now() });
     let writer = tokio::spawn(async move {
-        while let Some(text) = outgoing.recv().await {
-            if to.send(Message::Text(text.into())).await.is_err() { break }
+        // A sign of life in both directions: a line can be dead without either end hearing of it.
+        let mut beat = tokio::time::interval(BEAT);
+        loop {
+            let sent = tokio::select! {
+                text = outgoing.recv() => match text { Some(text) => to.send(Message::Text(text.into())).await, None => break },
+                _ = beat.tick() => match to.send(Message::Text(r#"{"event":"beat"}"#.into())).await { Ok(()) => to.send(Message::Ping(Bytes::new())).await, problem => problem },
+            };
+            if sent.is_err() { break }
         }
     });
     loop {
         let message = tokio::select! {
             message = from.next() => message,
             () = end.notified() => break,
+            () = tokio::time::sleep(BEAT * 5) => break,
         };
         let text = match message {
             Some(Ok(Message::Text(text))) => text,
@@ -236,20 +262,22 @@ async fn talk(app: Arc<App>, device: Device, socket: WebSocket) {
         };
         if act == "terminalScreen" {
             // Put in line under the terminal's lock: news before it are in it, news after it come after it.
-            let session = app.sessions.lock().unwrap().get(question["args"][0].as_str().unwrap_or("")).cloned();
-            match session {
-                Some(session) => {
-                    let terminal = session.terminal.lock().unwrap();
+            match app.terminal(question["args"][0].as_str().unwrap_or("")) {
+                Ok(terminal) => {
+                    let terminal = terminal.lock().unwrap();
                     let _ = out.send(answer(Ok(terminal.screen.as_str().into())));
                 }
-                None => drop(out.send(answer(Ok("".into())))),
+                Err(_) => drop(out.send(answer(Ok("".into())))),
             }
-        } else if ["terminalInput", "updateDesk", "setMarks"].contains(&act.as_str()) {
-            // Letters and marks stay in the order they were made.
-            let _ = out.send(answer(app.act(&page, &device, &act, &question["args"]).await));
+        } else if act == "state" {
+            // In line with the news, or an older answer would come after a newer one.
+            let _ = out.send(answer(Ok(app.state())));
+        } else if act == "terminalInput" {
+            // Letters stay in the order they were typed.
+            let _ = out.send(answer(app.act(&device, &act, &question["args"]).await));
         } else {
-            let (app, page, device, out) = (app.clone(), page.clone(), device.clone(), out.clone());
-            tokio::spawn(async move { out.send(answer(app.act(&page, &device, &act, &question["args"]).await)) });
+            let (app, device, out) = (app.clone(), device.clone(), out.clone());
+            tokio::spawn(async move { out.send(answer(app.act(&device, &act, &question["args"]).await)) });
         }
     }
     app.left(&page);
@@ -265,13 +293,14 @@ fn router(door: Door) -> Router {
         .route("/api/me", get(me))
         .route("/api/enter", post(enter))
         .route("/api/pair", post(pair))
-        .route("/api/ref", post(add_reference))
-        .route("/api/model/{slot}", get(model))
+        .route("/api/new", post(begin))
+        .route("/api/model/{id}", get(model))
+        .route("/api/files/{id}", get(game_files))
         .route("/desk/{*address}", get(desk_file))
         .route("/ws", get(line))
         .route("/frame", get(frame_line))
         .route("/fs/{key}/{what}", post(files))
-        .route("/mcp/{slot}", post(ai_line))
+        .route("/mcp/{id}", post(ai_line))
         .route("/again", post(again))
         .layer(DefaultBodyLimit::max(256 << 20))
         .layer(middleware::from_fn_with_state(door.clone(), guard))

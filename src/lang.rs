@@ -20,6 +20,10 @@ pub fn choose(code: &str) -> bool {
 pub fn t(key: &str) -> String {
     WORDS[CHOSEN.load(Relaxed)].get(key).and_then(Value::as_str).unwrap_or(key).into()
 }
+/// What the AI is to call the language it writes to the user in.
+pub fn name() -> &'static str {
+    if code() == "tr" { "Turkish" } else { "English" }
+}
 pub fn with(key: &str, name: &str, value: impl Display) -> String {
     t(key).replace(&format!("{{{name}}}"), &value.to_string())
 }
@@ -29,8 +33,8 @@ mod tests {
     use super::*;
     #[test]
     fn it_starts_in_english_and_knows_its_languages() {
-        assert_eq!((code(), t("error.deskMissing")), ("en", "There is no such desk.".into()));
-        assert_eq!(with("error.sessionClosed", "slot", "B"), "Session B is not open.");
+        assert_eq!((code(), t("error.gone")), ("en", "This model is no longer there.".into()));
+        assert_eq!(with("error.aiMissing", "name", "x"), "x was not found on this computer.");
         assert!(!choose("xx"));
         assert_eq!(WORDS.len(), LANGUAGES.len());
     }

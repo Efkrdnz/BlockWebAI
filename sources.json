@@ -1,7 +1,7 @@
 {
 	"sources": {
 		"blockbench": { "url": "https://github.com/JannisX11/blockbench", "commit": "a9603c8f144de07ef2fad03102fe0ef648ff014e", "about": "v5.2.4", "packages": true },
-		"engine": { "url": "https://github.com/Efkrdnz/Blockbench-MCP", "commit": "00625456612e6236be1bba0536a9d1a51cef344e", "about": "main, 29 Dec 2026", "packages": true },
+		"engine": { "url": "https://github.com/Efkrdnz/Blockbench-MCP", "commit": "7844d7056e33c05e1f237cf91109b152e373a23c", "about": "main, 30 Dec 2026", "packages": true },
 		"geckolib": { "url": "https://raw.githubusercontent.com/JannisX11/blockbench-plugins/f016d249902973928a63136ae43c352f826651b3/plugins/geckolib/geckolib.js", "sha256": "55d29fb29a888bcc60a8f1250c945e2835883add69f1aa4007ff7c7bf994b30f", "about": "4.2.5" }
 	}
 }

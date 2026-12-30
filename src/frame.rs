@@ -51,7 +51,7 @@ pub async fn serve(app: Arc<App>, socket: WebSocket, key: String) {
     let arrival = tokio::spawn({
         let (session, frame): (Arc<Session>, _) = (session.clone(), frame.clone());
         async move {
-            if let Err(problem) = session.arrived(&key, &frame).await { eprintln!("[blockbench {}] {problem}", session.slot) }
+            if let Err(problem) = session.arrived(&key, &frame).await { eprintln!("[blockbench {}] {problem}", session.id) }
         }
     });
     // One after another, in the order it happened. Not in the loop below, which has to bring the answers it waits for.

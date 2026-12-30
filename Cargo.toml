@@ -6,6 +6,7 @@ publish = false
 description = "Blockbench, references and AI sessions side by side, in the browser"
 
 [dependencies]
+boa_engine = { version = "0.22", default-features = false }
 axum = { version = "0.8", default-features = false, features = ["http1", "query", "tokio", "ws", "json"] }
 base64 = "0.22"
 dirs = "6"
@@ -20,7 +21,7 @@ qrcode = { version = "0.14", default-features = false, features = ["svg"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 sha2 = "0.10"
-tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-std", "io-util", "signal"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "sync", "time", "io-std", "io-util", "signal", "process"] }
 
 [build-dependencies]
 flate2 = "1"

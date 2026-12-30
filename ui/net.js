@@ -49,7 +49,15 @@ class Line {
 		const socket = new WebSocket(`${location.origin.replace(/^http/, 'ws')}/ws`);
 		this.#socket = socket;
 		let greeted = false;
+		// The program lets hear from it every 15 seconds. A line that is silent for longer is dead, whatever the browser says.
+		let silence;
+		const alive = () => {
+			clearTimeout(silence);
+			silence = setTimeout(() => (socket.onclose(), socket.close()), 50_000);
+		};
+		alive();
 		socket.onmessage = ({ data }) => {
+			alive();
 			const message = JSON.parse(data);
 			if (message.event === 'hello') {
 				greeted = true;
@@ -62,6 +70,7 @@ class Line {
 				this.known = true;
 				return this.ear.up(!!again);
 			}
+			if (message.event === 'beat') return;
 			if (message.event) return this.ear.news(message.event, message.data);
 			const waiting = this.#waiting.get(message.id);
 			this.#waiting.delete(message.id);
@@ -69,6 +78,8 @@ class Line {
 			else waiting?.resolve(message.value);
 		};
 		socket.onclose = async () => {
+			clearTimeout(silence);
+			socket.onclose = null;
 			if (this.#socket !== socket || this.stopped) return;
 			this.open = false;
 			for (const { reject } of this.#waiting.values()) reject(new Error(t('line.cut')));

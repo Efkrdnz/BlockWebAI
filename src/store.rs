@@ -1,7 +1,7 @@
 //! Desks on disk. Everything is plain files in the user's folder: references, models, history.
-use crate::{lang::t, util::{Answer, from_url, now, save, say, short}};
+use crate::{lang::t, util::{Answer, now, save, say, short}};
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 
 const PICTURES: [&str; 6] = ["png", "jpg", "jpeg", "webp", "gif", "svg"];
@@ -12,7 +12,7 @@ pub fn rank(stage: &str) -> usize {
     STAGES.iter().position(|name| *name == stage).unwrap_or(0)
 }
 
-fn slug(name: &str) -> String {
+pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for letter in name.to_lowercase().chars() {
         match letter {
@@ -72,12 +72,123 @@ pub struct LogLine {
     pub kind: String,
     pub text: String,
 }
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Waiting {
-    pub stage: String,
-    pub summary: String,
-    pub at: u64,
-    pub n: Option<u32>,
+/// One of the main parts of what is being made, and the bones it is built from.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Part {
+    pub name: String,
+    pub bones: Vec<String>,
+}
+/// Something the user picked on the finished model.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Change {
+    pub part: String,
+    pub bones: Vec<String>,
+    /// For the AI, in English or in the user's own words.
+    pub wish: String,
+    /// As the user saw it.
+    pub label: String,
+}
+/// What the second look found and what came of it.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Line {
+    pub saw: String,
+    pub does: String,
+}
+/// What the model becomes in the game.
+#[derive(Clone, Default, PartialEq, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Made {
+    /// item, block, creature, armor. Empty: the AI sees it from the picture and says so in its plan.
+    pub kind: String,
+    /// geckolib-1.21.1, geckolib-1.20.1, java-1.21.1, java-1.20.1. Empty: from before there was a choice.
+    pub way: String,
+}
+pub const KINDS: [&str; 4] = ["item", "block", "creature", "armor"];
+pub const WAYS: [&str; 4] = ["geckolib-1.21.1", "geckolib-1.20.1", "java-1.21.1", "java-1.20.1"];
+impl Made {
+    /// What a window sent, or what of it makes sense.
+    pub fn new(kind: &str, way: &str, usual: &str) -> Made {
+        let kind = if KINDS.contains(&kind) { kind } else { "" };
+        let way = if WAYS.contains(&way) { way } else { usual };
+        // Plain Minecraft draws armour from code that a model file cannot replace.
+        Made { kind: kind.into(), way: if kind == "armor" { way.replace("java", "geckolib") } else { way.into() } }
+    }
+    pub fn java(&self) -> bool {
+        self.way.starts_with("java")
+    }
+    pub fn version(&self) -> &str {
+        self.way.split_once('-').map_or("1.21.1", |(_, version)| version)
+    }
+    /// Blocks and items of plain Minecraft are still.
+    pub fn still(&self) -> bool {
+        self.java() && (self.kind == "item" || self.kind == "block")
+    }
+    fn target(&self, kind: &str) -> String {
+        let version = self.version().replace('.', "_");
+        match (self.java(), kind) {
+            (true, "creature") => format!("vanilla_entity.{version}"),
+            (true, _) => format!("java_block.{version}"),
+            (false, "creature") => "geckolib4.entity".into(),
+            (false, kind) => format!("geckolib4.{kind}"),
+        }
+    }
+    /// For the AI, in the words of bb_project.
+    pub fn told(&self) -> String {
+        let what = |kind| match kind { "item" => "a weapon, a tool or anything held", "block" => "a block", "creature" => "a creature or anything that lives", _ => "armour" };
+        let mut text = if self.kind.is_empty() {
+            let known = KINDS.iter().filter(|kind| !self.java() || **kind != "armor");
+            format!("Decide from the picture what it is, and say it in desk_plan:\n{}", known.map(|kind| format!("- {kind}, for {}: {}", what(kind), self.target(kind))).collect::<Vec<_>>().join("\n"))
+        } else { format!("{} ({}), for bb_project. The user has chosen this.", self.target(&self.kind), what(&self.kind)) };
+        if self.java() && self.kind != "creature" {
+            text += "\nPlain Minecraft without any other mod. For items and blocks that means: each cube turns around ONE axis only, by 22.5 or 45 degrees, and nothing moves. So plan curves as few, well chosen angles from the start, and let the texture carry what form cannot. In the animation stage set only how it is held or placed (bb_display); an animated texture is possible where something flickers.";
+        }
+        if self.java() && (self.kind.is_empty() || self.kind == "creature") {
+            text += "\nA creature of plain Minecraft is built from Java model classes: whole pixels, box UV, bones that turn freely, clips that the engine writes as Java code.";
+        }
+        text
+    }
+}
+
+/// How far one model is on its way from picture to finished.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Job {
+    /// waiting, making, paused, stopped, asking, done, fixing. Empty: from before there were jobs.
+    pub state: String,
+    /// A name of its own, for the second and third session of an old desk.
+    pub name: String,
+    /// The user has named it. Else the AI may.
+    pub named: bool,
+    /// Its place in the line, smallest first.
+    pub queued: u64,
+    pub began: u64,
+    pub ended: u64,
+    pub quick: bool,
+    pub made: Made,
+    pub parts: Vec<Part>,
+    /// Names of the parts that stand.
+    pub ready: Vec<String>,
+    pub busy: String,
+    /// The AI's own full description of what it builds.
+    pub plan: String,
+    /// By step: shape, texture, animation, check.
+    pub lines: BTreeMap<String, Vec<Line>>,
+    pub rounds: u32,
+    pub wish: String,
+    /// The conversation, to go on with it later.
+    pub talk: String,
+    /// It has been finished once: from now on there are only changes.
+    pub finished: bool,
+    pub changes: Vec<Change>,
+    /// The version the user looks at. None: the newest.
+    pub shown: Option<u32>,
+    /// Before and after a change, until the user has picked one.
+    pub compare: Option<[u32; 2]>,
+    pub about: String,
+    pub problem: String,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -89,17 +200,15 @@ pub struct Work {
     #[serde(default)]
     pub approved: BTreeMap<String, u64>,
     #[serde(default)]
-    pub waiting: Option<Waiting>,
-    #[serde(default)]
     pub notes: Vec<Note>,
     #[serde(default)]
     pub log: Vec<LogLine>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sent_back: Option<String>,
+    #[serde(default)]
+    pub job: Job,
 }
 impl Work {
     pub fn new(slot: &str) -> Self {
-        Work { slot: slot.into(), ai: "claude".into(), stage: "shape".into(), approved: BTreeMap::new(), waiting: None, notes: vec![], log: vec![], sent_back: None }
+        Work { slot: slot.into(), ai: "claude".into(), stage: "shape".into(), approved: BTreeMap::new(), notes: vec![], log: vec![], job: Job::default() }
     }
 }
 #[derive(Clone, Serialize, Deserialize)]
@@ -157,13 +266,13 @@ impl Desk {
         fs::create_dir_all(folder.join("refs")).map_err(say(t("error.deskOpen")))?;
         Ok(Desk { folder, data })
     }
-    pub fn list(home: &Path) -> Vec<Value> {
-        let mut desks: Vec<Value> = fs::read_dir(home.join("desks")).into_iter().flatten().flatten().filter_map(|entry| {
-            let data: DeskData = serde_json::from_str(&fs::read_to_string(entry.path().join("desk.json")).ok()?).ok()?;
-            Some(serde_json::json!({ "id": entry.file_name().to_str()?, "name": data.name, "created": data.created, "changed": data.changed.max(data.created), "refs": data.refs.len(), "chosen": data.chosen }))
-        }).collect();
-        desks.sort_by_key(|desk| std::cmp::Reverse(desk["changed"].as_u64()));
-        desks
+    /// Every desk that can be read. One that cannot stays where it is.
+    pub fn all(home: &Path) -> Vec<Desk> {
+        let names = fs::read_dir(home.join("desks")).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().to_str().map(str::to_string));
+        names.filter_map(|id| {
+            // The folder is what counts, also when somebody has copied or renamed it.
+            Desk::open(home, &id).map(|mut desk| { desk.data.id = id.clone(); desk }).inspect_err(|problem| if plain_name(&id) { eprintln!("[desk] {id}: {problem}") }).ok()
+        }).collect()
     }
     pub fn save(&mut self) -> Answer<()> {
         self.data.changed = now();
@@ -190,45 +299,6 @@ impl Desk {
         self.save()?;
         Ok(reference)
     }
-    /// Marks come with the pictures the page drew of them, because only the page can read every picture format.
-    pub fn set_marks(&mut self, id: &str, input: &Map<String, Value>) -> Answer<()> {
-        let folder = self.refs();
-        let reference = self.data.refs.iter_mut().find(|item| item.id == id).ok_or_else(|| t("error.noReference"))?;
-        let mut marks: Vec<Mark> = serde_json::from_value(input.get("marks").cloned().unwrap_or_default()).map_err(say(t("error.marksRead")))?;
-        marks.truncate(40);
-        for mark in &mut marks {
-            for (word, picture) in [("crop", &mut mark.crop), ("view", &mut mark.view)] {
-                let Some(data) = picture else { continue };
-                let file = format!("{id}.{word}{}.png", mark.n);
-                match from_url(data) {
-                    Some(bytes) => fs::write(folder.join(&file), bytes).map_err(say(t("error.markSave")))?,
-                    None if *data == file => {}
-                    None => return Err(t("error.markPicture")),
-                }
-                *data = file;
-            }
-        }
-        reference.marks = marks;
-        reference.size = input.get("size").and_then(|size| serde_json::from_value(size.clone()).ok());
-        reference.sheet = match input.get("sheet").and_then(Value::as_str).and_then(from_url) {
-            Some(bytes) => {
-                let file = format!("{id}.marked.png");
-                fs::write(folder.join(&file), bytes).map_err(say(t("error.markSave")))?;
-                Some(file)
-            }
-            None => None,
-        };
-        self.save()
-    }
-    pub fn remove_reference(&mut self, id: &str) -> Answer<()> {
-        let at = self.data.refs.iter().position(|item| item.id == id).ok_or_else(|| t("error.noReference"))?;
-        let gone = self.data.refs.remove(at);
-        let pictures = gone.marks.into_iter().flat_map(|mark| [mark.crop, mark.view]).flatten();
-        for file in pictures.chain(gone.sheet).chain([gone.file]).filter(|file| plain_name(file)) {
-            let _ = fs::remove_file(self.refs().join(file));
-        }
-        self.save()
-    }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -243,6 +313,9 @@ pub struct Entry {
     pub by: String,
     #[serde(default)]
     pub label: String,
+    /// Only versions worth going back to have one.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
     pub stage: String,
     #[serde(default)]
     pub cubes: u32,
@@ -316,25 +389,32 @@ mod tests {
         assert_eq!(slug("../.."), "desk");
     }
     #[test]
+    fn what_it_becomes() {
+        assert_eq!(Made::new("armor", "java-1.20.1", "").way, "geckolib-1.20.1");
+        assert_eq!(Made::new("tank", "nonsense", "java-1.20.1"), Made { kind: String::new(), way: "java-1.20.1".into() });
+        assert!(Made::new("item", "java-1.20.1", "").told().starts_with("java_block.1_20_1") && Made::new("creature", "java-1.21.1", "").told().starts_with("vanilla_entity.1_21_1"));
+        assert!(Made::new("", "java-1.21.1", "").told().contains("22.5") && !Made::new("", "java-1.21.1", "").told().contains("armor"));
+        assert!(Made::new("block", "geckolib-1.21.1", "").told().starts_with("geckolib4.block"));
+        assert!(Made::new("item", "java-1.21.1", "").still() && !Made::new("creature", "java-1.21.1", "").still());
+    }
+    #[test]
     fn only_plain_names_are_files() {
         for bad in ["", "..", ".env", "a/b", "a\\b", "C:x", "a b"] { assert!(!plain_name(bad), "{bad}") }
         assert!(plain_name("0001.bbmodel"));
     }
     #[test]
-    fn desk_keeps_references_and_marks() {
+    fn desk_keeps_references_and_its_job() {
         let home = std::env::temp_dir().join(format!("bwai-{}", short()));
         let mut desk = Desk::create(&home, "Deneme").unwrap();
         assert!(desk.add_reference("x.exe", b"").is_err());
         let reference = desk.add_reference("C:\\resim\\Kılıç.PNG", b"abc").unwrap();
         assert_eq!((reference.name.as_str(), reference.kind.as_str()), ("Kılıç.PNG", "picture"));
-        let input = serde_json::json!({ "marks": [{ "n": 1, "box": [0.1, 0.1, 0.2, 0.2], "note": "kabza", "crop": "data:image/png;base64,YWJj" }], "size": [10, 20] });
-        desk.set_marks(&reference.id, input.as_object().unwrap()).unwrap();
-        let sly = serde_json::json!({ "marks": [{ "n": 1, "box": [0, 0, 1, 1], "crop": "../../desk.json" }] });
-        assert!(desk.set_marks(&reference.id, sly.as_object().unwrap()).is_err());
+        desk.work("A").job.wish = "thinner".into();
+        desk.save().unwrap();
         let mut again = Desk::open(&home, &desk.data.id).unwrap();
-        assert_eq!(again.data.refs[0].marks[0].note, "kabza");
-        again.remove_reference(&reference.id).unwrap();
-        assert_eq!(fs::read_dir(again.refs()).unwrap().count(), 0);
+        assert_eq!((again.data.refs.len(), again.work("A").job.wish.as_str()), (1, "thinner"));
+        assert_eq!(fs::read_dir(again.refs()).unwrap().count(), 1);
+        assert_eq!(Desk::all(&home).len(), 1);
         assert!(Desk::open(&home, "../desks").is_err());
         fs::remove_dir_all(home).unwrap();
     }
@@ -342,7 +422,7 @@ mod tests {
     fn history_drops_the_oldest_but_not_the_approved() {
         let folder = std::env::temp_dir().join(format!("bwai-{}", short()));
         let mut history = History::open(folder.clone()).unwrap();
-        let entry = |keep| Entry { n: 0, at: 0, file: String::new(), picture: None, by: "ai".into(), label: String::new(), stage: "shape".into(), cubes: 1, textures: 0, animations: 0, print: String::new(), handed_in: None, approved: None, keep };
+        let entry = |keep| Entry { n: 0, at: 0, file: String::new(), picture: None, by: "ai".into(), label: String::new(), title: String::new(), stage: "shape".into(), cubes: 1, textures: 0, animations: 0, print: String::new(), handed_in: None, approved: None, keep };
         history.add(entry(true), "ilk", None).unwrap();
         for _ in 0..205 { history.add(entry(false), "x", None).unwrap(); }
         assert_eq!(history.entries.len(), 201);

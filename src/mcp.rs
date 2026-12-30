@@ -7,31 +7,58 @@ use std::{env, sync::{Arc, LazyLock}};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::TcpStream, sync::mpsc};
 
 /// What the AI reads first. The engine's own instructions follow; clients cut the whole at 4096 characters.
-const INSTRUCTIONS: &str = "You work at the user's modelling desk. Call desk_task first: it holds the task, what the user approved and their answers. Then desk_references for their pictures and 3D files with the spots they marked. The user approves shape, texture and animation in turn: hand each in with desk_submit and end your turn, their answer comes as the next message.";
+const INSTRUCTIONS: &str = "You make a finished Minecraft model alone, from a picture or a few words. Call desk_task first: it holds the task and where the work stands. Then desk_references for the pictures, and desk_plan before you build. Hand in shape, texture and animation in turn with desk_submit and end your turn each time: the answer comes as the next message.";
 
 static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     let reads = |title: &str| json!({ "title": title, "readOnlyHint": true, "openWorldHint": false });
+    let writes = |title: &str| json!({ "title": title, "readOnlyHint": false, "openWorldHint": false });
+    let parts = json!({
+        "type": "array", "minItems": 2, "maxItems": 12, "description": "The main parts, largest first, in the user's language and in words a person would use, such as: Wide blade, Gold claws, Wrapped grip",
+        "items": { "type": "object", "required": ["name"], "additionalProperties": false, "properties": { "name": { "type": "string" }, "bones": { "type": "array", "items": { "type": "string" }, "description": "Names of the bones it is built from, once they exist" } } },
+    });
     vec![
         json!({
-            "name": "desk_task", "title": "The task on the desk", "annotations": reads("The task on the desk"),
-            "description": "The user's task in their own words, the stage it is in, what they approved or sent back and why, and which references lie on the desk. Call it first, and again whenever the user says that they answered.",
+            "name": "desk_task", "title": "The task", "annotations": reads("The task"),
+            "description": "What to make, what the user wishes, what a second pair of eyes has found, and where the work stands. Call it first, and whenever you are not sure.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
         }),
         json!({
-            "name": "desk_references", "title": "References with the user's marks", "annotations": reads("References"),
-            "description": "Shows what the user laid on the desk: pictures, pixel art and 3D files, with numbered marks and the note for each mark, and a close-up of every marked spot. The file path is what bb_reference (pictures, sprites) and bb_mesh (3D files) want; a mark also gives its box in picture pixels.",
-            "inputSchema": { "type": "object", "properties": { "ref": { "type": "string", "description": "Only this reference, by its id or name. Left out: all of them" } }, "additionalProperties": false },
+            "name": "desk_references", "title": "The pictures", "annotations": reads("The pictures"),
+            "description": "Shows the user's pictures and names their files. The path is what bb_reference (pictures, sprites) and bb_mesh (3D files) want.",
+            "inputSchema": { "type": "object", "properties": { "ref": { "type": "string", "description": "Only this one, by its name. Left out: all" } }, "additionalProperties": false },
         }),
         json!({
-            "name": "desk_submit", "title": "Hand in a stage for approval", "annotations": { "title": "Hand in a stage", "readOnlyHint": false, "openWorldHint": false },
-            "description": "Hands the current model to the user for approval and stops changes until they answer. shape: the form is complete, seen from all sides. The user sees it in plain clay, so no texture is needed yet. texture: painting is complete. animation: movement and effects are complete, or the task needs none and the model is finished. Look at the model yourself first (bb_look, bb_review) and fix what you see. After this call end your turn.",
-            "inputSchema": {
-                "type": "object", "required": ["stage", "summary"], "additionalProperties": false,
-                "properties": {
-                    "stage": { "type": "string", "enum": ["shape", "texture", "animation"] },
-                    "summary": { "type": "string", "description": "One or two short sentences to the user in their language: what to look at, and what you decided yourself" },
-                },
-            },
+            "name": "desk_plan", "title": "What it is and how it will be built", "annotations": writes("What it is and how it will be built"),
+            "description": "Once, after looking at the picture for long and before the first cube: the main parts, and the full request that a demanding customer would have written for it. The user sees the parts. The request is kept for you and for whoever goes on with the work.",
+            "inputSchema": { "type": "object", "required": ["name", "kind", "parts", "request"], "additionalProperties": false, "properties": {
+                "name": { "type": "string", "description": "What it is, in the user's language, two or three words: Red cleaver" },
+                "kind": { "type": "string", "enum": ["item", "block", "creature", "armor"], "description": "What it becomes in the game. item: everything held" },
+                "parts": parts,
+                "request": { "type": "string", "description": "In English, 150 to 500 words. Every main part with outline, proportion, depth and direction; curves, points and edges; materials with colours dark to light; what glows; what moves; how rich the detail is" },
+            } },
+        }),
+        json!({
+            "name": "desk_progress", "title": "What you are at", "annotations": writes("What you are at"),
+            "description": "Tells the user in a few words what you are doing now. When you begin a main part, give its name exactly as in desk_plan: the one before counts as built.",
+            "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "part": { "type": "string" }, "line": { "type": "string", "description": "In the user's language, everyday words: Drawing the gold lines on the axe head" } } },
+        }),
+        json!({
+            "name": "desk_script", "title": "Calculate, and build with the result", "annotations": writes("Calculate, and build with the result"),
+            "description": "Runs JavaScript: only arithmetic, no files, no network. Use it for whatever has a rule. The code is the body of a function and returns. With tool, what it returns are the arguments of that bb_ tool, which is called at once: { exact: true, cubes } for bb_build, { steps } for bb_paint; an array makes several calls, one after another. Without tool you get the value back. print(..) shows numbers, round(x, 100) rounds numbers and lists.\nReady to use, points in model pixels, each returns a list of cubes: cover(name, bone, outline, depth, { strip, z }) fills an outline with turned cubes, smooth at the edge; shrink(outline, d) for its thicker middle; claw(name, bone, [[x, y, z, width], ..], { parts, depth }); ring(name, bone, [x, y, z], radius, width, depth, { count, from, to }); between(name, bone, a, b, width, depth, { over, face }); smooth(points, parts); grid(middle, bottom, scale) makes a function from [column, row] of bb_reference to the model. For bb_paint: line(on, points, color, width), patch(on, points, color).\nlibrary: your own definitions for all later scripts, kept until you send another one.",
+            "inputSchema": { "type": "object", "additionalProperties": false, "properties": {
+                "code": { "type": "string", "description": "const cubes = outline.map(..); return { label: 'blade edge', cubes }" },
+                "tool": { "type": "string", "pattern": "^bb_", "description": "Which tool gets the result. Its own rules for arguments hold" },
+                "library": { "type": "string", "description": "const between = (a, b, thick) => ({ .. });" },
+            } },
+        }),
+        json!({
+            "name": "desk_submit", "title": "Hand in a stage", "annotations": writes("Hand in a stage"),
+            "description": "Hands in the current model. A second pair of eyes looks at it beside the picture and sends it back if it is weak. shape: the form is complete, seen from all sides, without paint. texture: painting is complete. animation: movement and effects are complete, or it needs none. change: the changes the user asked for are made. Look at it yourself first and repair what you see. After this call end your turn.",
+            "inputSchema": { "type": "object", "required": ["stage", "summary"], "additionalProperties": false, "properties": {
+                "stage": { "type": "string", "enum": ["shape", "texture", "animation", "change"] },
+                "summary": { "type": "string", "description": "One short sentence to the user in their language. For animation: what moves or glows, such as: The flames flicker and the chain swings a little." },
+                "parts": parts,
+            } },
         }),
     ]
 });
@@ -99,8 +126,8 @@ pub async fn proxy() {
             let problem = match knock(&host, &path, &key, &line).await {
                 Ok((200, body)) => return drop(out.send(body)),
                 Ok((202, _)) => return,
-                Ok((401 | 403 | 404, _)) => "The user has closed this desk or started BlockWebAI anew. Tell them, and stop.",
-                _ => "BlockWebAI does not answer. Tell the user that it was closed, and stop.",
+                Ok((401 | 403 | 404, _)) => "BlockWebAI was started anew or this model was removed. Stop here.",
+                _ => "BlockWebAI does not answer, it was closed. Stop here.",
             };
             let Ok(message) = serde_json::from_str::<Value>(&line) else { return };
             if message["id"].is_null() || message["method"].is_null() { return }

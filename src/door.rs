@@ -78,10 +78,10 @@ pub fn serve(what: &str, path: &str, to: Option<&str>, body: Bytes, roots: &[Pat
     })
 }
 
-/// A file of the open desk for the page, by its plain address below the desk's folder.
+/// A picture or a version for the page, by its plain address below the folder of all desks.
 pub fn below(folder: &Path, address: &str) -> Answer<PathBuf> {
     let parts: Vec<&str> = address.split('/').collect();
-    let known = matches!(parts[..], ["refs", _] | [_, "history", _]) && parts.iter().all(|part| crate::store::plain_name(part));
+    let known = matches!(parts[..], [_, "refs", _] | [_, _, "history", _]) && parts.iter().all(|part| crate::store::plain_name(part));
     if known { Ok(parts.iter().fold(folder.into(), |path: PathBuf, part| path.join(part))) } else { Err(t("error.noFile")) }
 }
 
@@ -107,8 +107,8 @@ mod tests {
             std::os::unix::fs::symlink(other.join("yok"), mine.join("bos")).unwrap();
             assert_eq!(at(&mine.join("bos")), None);
         }
-        assert!(below(&base, "refs/a.png").is_ok() && below(&base, "session-A/history/0001.png").is_ok());
-        for bad in ["desk.json", "refs/../desk.json", "refs/.x", "a/b/c", "refs", ""] { assert!(below(&base, bad).is_err(), "{bad}") }
+        assert!(below(&base, "x/refs/a.png").is_ok() && below(&base, "x/session-A/history/0001.png").is_ok());
+        for bad in ["x/desk.json", "x/refs/../desk.json", "x/refs/.x", "refs/a.png", "a/b/c", "a/b/c/d", ".program/refs/x", ""] { assert!(below(&base, bad).is_err(), "{bad}") }
         fs::remove_dir_all(base).unwrap();
     }
 }

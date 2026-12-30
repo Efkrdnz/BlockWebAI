@@ -10,7 +10,7 @@ use std::{collections::{BTreeMap, HashSet}, env, ffi::OsString, io::{Read, Write
 const KEPT: usize = 200_000;
 /// A terminal's question for the place of the cursor.
 const WHERE: &str = "\x1b[6n";
-const START: &str = "Read the task on the desk with desk_task and begin.";
+pub const START: &str = "Read the task on the desk with desk_task and begin.";
 
 #[derive(Clone, Copy, Deserialize)]
 pub struct Size {
@@ -27,6 +27,8 @@ impl From<Size> for PtySize {
 pub struct Terminal {
     pub screen: String,
     line: Option<Line>,
+    /// Counts the programs that ran here, so that one that ends late takes nothing from the next.
+    turn: u32,
 }
 struct Line {
     master: Box<dyn MasterPty + Send>,
@@ -45,6 +47,12 @@ impl Terminal {
     }
     pub fn stop(&mut self) {
         if let Some(line) = &mut self.line { let _ = line.killer.kill(); }
+    }
+    /// Stops it and makes room for the next at once.
+    pub fn end(&mut self) {
+        self.stop();
+        self.line = None;
+        self.turn += 1;
     }
 }
 
@@ -120,29 +128,64 @@ fn toml(value: &str) -> String {
     format!("'{}'", value.replace('\'', ""))
 }
 
-/// Program and arguments for one session. Its tools come from this same program, started as `blockwebai mcp`.
-pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilder> {
+pub fn installed(name: &str) -> Answer<PathBuf> {
+    find(name).ok_or_else(|| lang::with("error.aiMissing", "name", name))
+}
+/// The version of Claude Code when it is too old for the current models.
+pub fn too_old() -> Option<String> {
+    let version = find("claude").and_then(|file| VERSIONS.lock().unwrap().get(&file).copied())?;
+    (version < CURRENT).then(|| version.map(|part| part.to_string()).join("."))
+}
+/// Whether Claude Code has an account. None: it does not say, as old versions do not.
+pub fn signed_in() -> Option<bool> {
+    let mut command = std::process::Command::new(find("claude")?);
+    command.args(["auth", "status"]).envs(surroundings()).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let said: Value = serde_json::from_slice(&command.output().ok()?.stdout).ok()?;
+    said["loggedIn"].as_bool()
+}
+/// What a program needs around it that was started from an icon and not from a terminal.
+pub fn surroundings() -> Vec<(&'static str, OsString)> {
+    let mut all = vec![];
+    // Claude Code and Codex may need Node, which lies where only the terminal looks.
+    if !cfg!(windows) && let Ok(path) = env::join_paths(FOLDERS.iter()) { all.push(("PATH", path)) }
+    // Finder tells nobody the language, and without it letters like ş come out broken.
+    if cfg!(target_os = "macos") && env::var_os("LANG").is_none() { all.push(("LANG", "en_US.UTF-8".into())) }
+    all
+}
+fn me() -> Answer<String> {
     let me = env::current_exe().map_err(say(t("error.programPlace")))?;
-    let me = dunce::simplified(&me).to_string_lossy().into_owned();
-    let door = [("BLOCKWEBAI_DOOR", format!("127.0.0.1:{}/mcp/{}", app.port, session.slot)), ("BLOCKWEBAI_KEY", session.key.clone())];
-    let program = |name: &str| find(name).ok_or_else(|| lang::with("error.aiMissing", "name", name));
+    Ok(dunce::simplified(&me).to_string_lossy().into_owned())
+}
+fn door(app: &App, session: &Session) -> [(&'static str, String); 2] {
+    [("BLOCKWEBAI_DOOR", format!("127.0.0.1:{}/mcp/{}", app.port, session.id)), ("BLOCKWEBAI_KEY", session.key.clone())]
+}
+/// Tells Claude Code where the session's tools are: this same program, started as `blockwebai mcp`.
+pub fn line_file(app: &App, session: &Session) -> Answer<String> {
+    let file = app.program.join("lines").join(format!("{}.json", session.id));
+    std::fs::create_dir_all(file.parent().unwrap()).map_err(say(t("error.connectionFile")))?;
+    let env: serde_json::Map<_, _> = door(app, session).into_iter().map(|(name, value)| (name.to_string(), json!(value))).collect();
+    save_private(&file, &json!({ "mcpServers": { "blockbench": { "command": me()?, "args": ["mcp"], "env": env } } }).to_string()).map_err(say(t("error.connectionFile")))?;
+    Ok(file.to_string_lossy().into_owned())
+}
+
+/// Program and arguments for a session's terminal, for those who want to talk to the AI themselves.
+pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilder> {
     let mut command = match kind {
         "claude" => {
-            let file = app.program.join(format!("mcp-{}.json", session.slot));
-            let env: serde_json::Map<_, _> = door.iter().map(|(name, value)| (name.to_string(), json!(value))).collect();
-            save_private(&file, &json!({ "mcpServers": { "blockbench": { "command": me, "args": ["mcp"], "env": env } } }).to_string()).map_err(say(t("error.connectionFile")))?;
-            let mut command = CommandBuilder::new(program("claude")?);
-            // Only our server: another Blockbench server the user has set up would talk to a different window.
+            let mut command = CommandBuilder::new(installed("claude")?);
             // For this session alone. The user's own choice in Claude Code stays as it is.
             let model = app.model();
             if MODELS.contains(&model.as_str()) { command.args(["--model", &model]) }
-            command.args(["--mcp-config", &file.to_string_lossy(), "--strict-mcp-config", "--allowedTools", "mcp__blockbench", "--", START]);
+            // Only our server: another Blockbench server the user has set up would talk to a different window.
+            command.args(["--mcp-config", &line_file(app, session)?, "--strict-mcp-config", "--allowedTools", "mcp__blockbench", "--", START]);
             command
         }
         "codex" => {
-            let mut command = CommandBuilder::new(program("codex")?);
-            let env: Vec<String> = door.iter().map(|(name, value)| format!("{name}={}", toml(value))).collect();
-            for (key, value) in [("command", toml(&me)), ("args", "['mcp']".into()), ("env", format!("{{{}}}", env.join(","))), ("default_tools_approval_mode", toml("approve")), ("tool_timeout_sec", "180".into())] {
+            let mut command = CommandBuilder::new(installed("codex")?);
+            let env: Vec<String> = door(app, session).iter().map(|(name, value)| format!("{name}={}", toml(value))).collect();
+            for (key, value) in [("command", toml(&me()?)), ("args", "['mcp']".into()), ("env", format!("{{{}}}", env.join(","))), ("default_tools_approval_mode", toml("approve")), ("tool_timeout_sec", "180".into())] {
                 command.args(["-c".into(), format!("mcp_servers.blockbench.{key}={value}")]);
             }
             command.arg(START);
@@ -152,20 +195,28 @@ pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilde
             let shell = app.shell();
             let mut command = CommandBuilder::new(&shell[0]);
             command.args(&shell[1..]);
-            for (name, value) in &door { command.env(name, value) }
-            command.env("BLOCKWEBAI", &me);
+            for (name, value) in door(app, session) { command.env(name, value) }
+            command.env("BLOCKWEBAI", me()?);
             command
         }
         _ => return Err(t("error.unknownAi")),
     };
     command.cwd(&session.folder);
-    // Claude Code and Codex may need Node, which lies where only the terminal looks.
-    if !cfg!(windows) && let Ok(path) = env::join_paths(FOLDERS.iter()) { command.env("PATH", path) }
-    // Finder tells nobody the language, and without it letters like ş come out broken.
-    if cfg!(target_os = "macos") && env::var_os("LANG").is_none() { command.env("LANG", "en_US.UTF-8") }
+    dressed(&mut command);
+    Ok(command)
+}
+/// Signing in and updating: Claude Code's own commands, in a terminal the user can look into.
+pub fn helper(app: &App, args: [&str; 2]) -> Answer<CommandBuilder> {
+    let mut command = CommandBuilder::new(installed("claude")?);
+    command.args(args.into_iter().filter(|arg| !arg.is_empty()));
+    command.cwd(&app.program);
+    dressed(&mut command);
+    Ok(command)
+}
+fn dressed(command: &mut CommandBuilder) {
+    for (name, value) in surroundings() { command.env(name, value) }
     command.env("TERM", "xterm-256color");
     command.env("COLORTERM", "truecolor");
-    Ok(command)
 }
 
 /// Text from the terminal arrives cut anywhere, also inside a letter.
@@ -192,9 +243,10 @@ fn letters(rest: &mut Vec<u8>) -> String {
     }
 }
 
-pub fn start(session: &Arc<Session>, command: CommandBuilder, size: Size, ended: impl FnOnce(u32) + Send + 'static) -> Answer<()> {
+/// Runs a program in a terminal that every window can look into. `id` is the session's, or "helper".
+pub fn start(app: &Arc<App>, id: &str, place: &Arc<Mutex<Terminal>>, command: CommandBuilder, size: Size, ended: impl FnOnce(u32) + Send + 'static) -> Answer<()> {
     let trouble = || t("error.aiStart");
-    let mut terminal = session.terminal.lock().unwrap();
+    let mut terminal = place.lock().unwrap();
     if terminal.running() { return Ok(()) }
     let pair = native_pty_system().openpty(size.into()).map_err(say(trouble()))?;
     let mut child = pair.slave.spawn_command(command).map_err(say(trouble()))?;
@@ -203,10 +255,12 @@ pub fn start(session: &Arc<Session>, command: CommandBuilder, size: Size, ended:
     let input = pair.master.take_writer().map_err(say(trouble()))?;
     terminal.line = Some(Line { master: pair.master, input, killer: child.clone_killer() });
     terminal.screen.clear();
-    session.app.push("terminal", json!({ "slot": session.slot, "clear": true }));
+    terminal.turn += 1;
+    let turn = terminal.turn;
+    app.push("terminal", json!({ "id": id, "clear": true }));
     drop(terminal);
 
-    let reading = session.clone();
+    let (app, id, reading) = (app.clone(), id.to_string(), place.clone());
     std::thread::spawn(move || {
         let (mut chunk, mut rest) = ([0; 16384], vec![]);
         let mut asks = cfg!(windows);
@@ -218,25 +272,29 @@ pub fn start(session: &Arc<Session>, command: CommandBuilder, size: Size, ended:
             if asks && let Some(at) = text.find(WHERE) {
                 asks = false;
                 text.replace_range(at..at + WHERE.len(), "");
-                reading.terminal.lock().unwrap().write(b"\x1b[1;1R");
+                reading.lock().unwrap().write(b"\x1b[1;1R");
             }
             // Under the lock, so that a window that opens now misses nothing and gets nothing twice.
-            let mut terminal = reading.terminal.lock().unwrap();
+            let mut terminal = reading.lock().unwrap();
             terminal.screen += &text;
             if terminal.screen.len() > KEPT * 2 {
                 let mut cut = terminal.screen.len() - KEPT;
                 while !terminal.screen.is_char_boundary(cut) { cut += 1 }
                 terminal.screen.drain(..cut);
             }
-            reading.app.push("terminal", json!({ "slot": reading.slot, "data": text }));
+            app.push("terminal", json!({ "id": id, "data": text }));
         }
     });
-    let session = session.clone();
+    let place = place.clone();
     std::thread::spawn(move || {
         let code = child.wait().map_or(1, |status| status.exit_code());
         // Its last words are still on their way.
         std::thread::sleep(std::time::Duration::from_millis(200));
-        session.terminal.lock().unwrap().line = None;
+        {
+            let mut terminal = place.lock().unwrap();
+            if terminal.turn != turn { return }
+            terminal.line = None;
+        }
         ended(code);
     });
     Ok(())

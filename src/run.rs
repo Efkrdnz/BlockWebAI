@@ -1,0 +1,378 @@
+//! Leads every model from its picture to the end without anybody pressing anything: starts what has room, lets a second
+//! pair of eyes look at each stage, sends back what is weak, and goes on where it was after a break.
+use crate::{ai, app::App, claude::{self, Talk, Trouble, Turn, words}, lang, session::{Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
+use serde_json::{Value, json};
+use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::Duration};
+use tokio::time::{sleep, timeout};
+
+/// Why a run has come to its end before the model has.
+enum End {
+    Trouble(Trouble),
+    /// Only this model is concerned: '@key' or words.
+    Problem(String),
+}
+
+/// How often the second look may send a stage back.
+fn rounds(stage: &str) -> u32 {
+    if stage == "shape" || stage == "texture" { 3 } else { 2 }
+}
+
+/// Goes round whenever something has changed, and every few seconds.
+pub async fn lead(app: Arc<App>) {
+    let mut asked = false;
+    let mut away = 0;
+    loop {
+        let _ = timeout(Duration::from_secs(4), app.stirred.notified()).await;
+        // Without a window there is no Blockbench. Reloading the page takes a moment; closing it stops the work until it is
+        // opened again, and nothing is spent meanwhile.
+        away = if app.window().is_some() { 0 } else { away + 1 };
+        if away > 0 {
+            if away > 7 { for session in app.all() { session.halt.notify_waiters() } }
+            continue;
+        }
+        let all = app.all();
+        let state = |session: &Arc<Session>| session.job(|job| job.state.clone()).unwrap_or_default();
+        if !all.iter().any(|session| ["waiting", "making", "fixing"].contains(&state(session).as_str())) { continue }
+        if let Some(trouble) = app.trouble() {
+            let over = match trouble.kind {
+                "signin" => tokio::task::spawn_blocking(ai::signed_in).await.ok().flatten() == Some(true),
+                "missing" => ai::find("claude").is_some(),
+                "old" => ai::too_old().is_none(),
+                _ => trouble.until > 0 && trouble.until < now(),
+            };
+            if !over { continue }
+            app.set_trouble(None);
+        }
+        if ai::find("claude").is_none() {
+            app.set_trouble(Some(Trouble::new("missing", "", 0)));
+            continue;
+        }
+        if let Some(version) = ai::too_old().filter(|version| !app.old_is_fine(version)) {
+            app.set_trouble(Some(Trouble::new("old", version, 0)));
+            continue;
+        }
+        // Once before the first start. Later a failed answer says so itself.
+        if !asked {
+            asked = true;
+            if tokio::task::spawn_blocking(ai::signed_in).await.ok().flatten() == Some(false) {
+                asked = false;
+                app.set_trouble(Some(Trouble::new("signin", "", 0)));
+                continue;
+            }
+        }
+        let mut making = all.iter().filter(|session| state(session) == "making").count();
+        let mut line: Vec<_> = all.iter().filter(|session| state(session) == "waiting").cloned().collect();
+        line.sort_by_key(|session| session.job(|job| job.queued).unwrap_or(0));
+        for session in line {
+            if making >= app.many() { break }
+            making += 1;
+            session.set(|work| {
+                work.job.state = "making".into();
+                if work.job.began == 0 { work.job.began = now() }
+            });
+        }
+        // What the user has asked to change does not wait behind models that take their time.
+        for session in all.iter().filter(|session| ["making", "fixing"].contains(&state(session).as_str())) {
+            if !session.running.swap(true, SeqCst) { tokio::spawn(work(session.clone())); }
+        }
+    }
+}
+
+/// One stretch of work on one model, until it is finished, stopped, or something is in the way.
+async fn work(session: Arc<Session>) {
+    let result = tokio::select! {
+        result = steps(&session) => result,
+        () = session.halt.notified() => Ok(()),
+    };
+    session.take_submission();
+    session.checking(false);
+    match result {
+        Ok(()) => {}
+        // It keeps its state and goes on by itself when the trouble is over.
+        Err(End::Trouble(trouble)) => session.app.set_trouble(Some(trouble)),
+        Err(End::Problem(problem)) => session.set(|work| {
+            work.job.state = if work.job.finished { "done" } else { "stopped" }.into();
+            work.job.problem = problem;
+        }),
+    }
+    session.running.store(false, SeqCst);
+    session.changed();
+    session.app.stirred.notify_one();
+}
+
+async fn steps(session: &Arc<Session>) -> Result<(), End> {
+    let _hold = session.hold();
+    session.ready().await.map_err(End::Problem)?;
+    session.write_guide().map_err(End::Problem)?;
+    session.set(|work| work.job.problem.clear());
+    let finished = session.job(|job| job.finished).map_err(End::Problem)?;
+    // A change begins from the version that the user was looking at, whatever Blockbench still holds.
+    if finished && session.job(|job| job.talk.is_empty()).map_err(End::Problem)? { session.bench().await.map_err(End::Problem)? }
+    // What it looked like before a change, for the second look.
+    let before = if finished { sides(session, &[0, 35, 180]).await } else { vec![] };
+    let (mut lost, mut busy) = (0, 0);
+    loop {
+        let talk_before = session.job(|job| job.talk.clone()).map_err(End::Problem)?;
+        let mut talk = Talk::start(&session.app, Some(session), &talk_before).map_err(End::Problem)?;
+        let mut next = opening(session, !talk_before.is_empty());
+        let mut idle = 0;
+        loop {
+            talk.say(vec![words(next)]).await;
+            match talk.turn(Some(session)).await {
+                Turn::Done(_) => {
+                    (lost, busy) = (0, 0);
+                    match session.take_submission() {
+                        Some(handed_in) => {
+                            idle = 0;
+                            match judge(session, &handed_in, &before).await? {
+                                Some(answer) => next = answer,
+                                None => return Ok(()),
+                            }
+                        }
+                        None => {
+                            idle += 1;
+                            if idle > 4 { return Err(End::Problem("@problem.stuck".into())) }
+                            next = "Nobody answers questions here: decide yourself and go on. When the stage is complete, hand it in with desk_submit.".into();
+                        }
+                    }
+                }
+                Turn::Trouble(trouble) if trouble.kind == "busy" && busy < 5 => {
+                    busy += 1;
+                    sleep(Duration::from_secs(20 * busy)).await;
+                    break;
+                }
+                Turn::Trouble(trouble) => return Err(End::Trouble(trouble)),
+                Turn::Lost(last) => {
+                    lost += 1;
+                    if lost > 3 { return Err(End::Problem(if last.is_empty() { "@problem.lost".into() } else { last })) }
+                    // This conversation cannot be gone on with. A new one finds everything on the desk.
+                    if lost > 1 || last.contains("No conversation") { let _ = session.job(|job| job.talk.clear()); }
+                    sleep(Duration::from_secs(2)).await;
+                    break;
+                }
+            }
+        }
+    }
+}
+
+/// The first message of a conversation, or the one with which it goes on after a break.
+fn opening(session: &Session, again: bool) -> String {
+    let (stage, finished, changes) = session.work(|work| (work.stage.clone(), work.job.finished, work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>().join("\n"))).unwrap_or_default();
+    if finished { return format!("The model in Blockbench is finished, and the user wants it changed:\n{changes}\nRead desk_task, look at the model (bb_context, bb_look), change exactly this so that the user sees it at first glance, and keep everything else as it is, texture and movement included. Then desk_submit with stage change.") }
+    if !changes.is_empty() { return format!("The user has looked at the {stage} and wants it changed:\n{changes}\nChange this, keep the rest, and hand the {stage} in again.") }
+    if again { return format!("Go on where you were: the {stage}. desk_task says where everything stands, bb_context what is in Blockbench.") }
+    ai::START.into()
+}
+
+/// The model from some sides, as it is dressed at the moment.
+async fn sides(session: &Session, yaws: &[i32]) -> Vec<Value> {
+    let pictures = session.act("render", json!([{ "yaws": yaws, "pitch": 12, "size": 860, "type": "image/png" }])).await.unwrap_or_default();
+    pictures.as_array().into_iter().flatten().filter_map(|url| Some(picture(&from_url(url.as_str()?)?))).collect()
+}
+fn picture(png: &[u8]) -> Value {
+    json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": to_base64(png) } })
+}
+/// From the way tools send pictures to the way messages carry them.
+fn message_picture(part: &Value) -> Value {
+    json!({ "type": "image", "source": { "type": "base64", "media_type": part["mimeType"], "data": part["data"] } })
+}
+
+struct Found { part: String, saw: String, does: String, fix: String }
+
+/// Takes what was handed in. Answers with the next message to the AI, or None when this run is over.
+async fn judge(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) -> Result<Option<String>, End> {
+    let stage = handed_in.stage.as_str();
+    let gone = End::Problem;
+    let (quick, taken) = session.job(|job| (job.quick, job.rounds)).map_err(gone)?;
+    if !quick && taken < rounds(stage) {
+        session.checking(true);
+        let found = look(session, handed_in, before).await;
+        session.checking(false);
+        let found = found?;
+        if !found.is_empty() {
+            session.set(|work| {
+                work.job.rounds += 1;
+                let step = if work.stage == "animation" && !work.job.finished { "check".to_string() } else { work.stage.clone() };
+                for item in &found { add_line(&mut work.job, &step, item.saw.clone(), item.does.clone()) }
+            });
+            let list: Vec<String> = found.iter().enumerate().map(|(n, item)| format!("{}. {}: {} {}", n + 1, item.part, item.saw, item.fix)).collect();
+            return Ok(Some(format!("Not yet. A second pair of eyes has laid your {stage} beside the {}:\n{}\n\nRepair each of these properly, rebuild a part if that is what it takes, and keep what is good. Look at the result beside the picture yourself, then desk_submit {stage} again.", if stage == "change" { "wishes of the user" } else { "picture" }, list.join("\n"))));
+        }
+    }
+    session.set(|work| work.job.rounds = 0);
+    if stage == "change" {
+        let title = session.job(|job| job.changes.iter().map(|change| change.label.clone()).collect::<Vec<_>>().join(", ")).map_err(End::Problem)?;
+        let base = session.current();
+        // Handed in without a change: the version it began with keeps its name.
+        let changed = session.differs(base).await;
+        let n = if changed { session.entitle(&title).await } else { None };
+        session.set(|work| {
+            let job = &mut work.job;
+            (job.state, job.shown, job.ended) = ("done".into(), None, now());
+            job.compare = base.zip(n).filter(|(base, n)| base != n).map(|(base, n)| [base, n]);
+            if !changed { job.problem = "@problem.nothing".into() }
+            job.changes.clear();
+            job.talk.clear();
+        });
+        session.app.attention(session, "changed");
+        return Ok(None);
+    }
+    session.pass(stage).await;
+    let next = STAGES.get(rank(stage) + 1).copied();
+    session.set(|work| {
+        work.approved.insert(stage.into(), now());
+        work.job.changes.clear();
+        if let Some(next) = next { work.stage = next.into() }
+    });
+    session.dress().await;
+    let Some(next) = next else {
+        session.set(|work| {
+            let job = &mut work.job;
+            (job.state, job.finished, job.ended, job.shown) = ("done".into(), true, now(), None);
+            job.about = handed_in.summary.clone();
+            job.talk.clear();
+        });
+        session.app.attention(session, "finished");
+        return Ok(None);
+    };
+    if session.app.asks(next) {
+        session.set(|work| work.job.state = "asking".into());
+        session.app.attention(session, "asking");
+        return Ok(None);
+    }
+    Ok(Some(format!("The {stage} stands. Go on with the {next}.")))
+}
+
+/// The second pair of eyes: a fresh conversation that has never seen how the model came about, only what came of it.
+async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) -> Result<Vec<Found>, End> {
+    let stage = handed_in.stage.as_str();
+    let (refs, wish, brief, parts, changes, past, made) = session.desk(|desk| {
+        let work = desk.work(&session.slot).clone();
+        let past: Vec<String> = work.job.lines.get(if stage == "animation" { "check" } else { &work.stage }).into_iter().flatten().filter(|line| !line.saw.is_empty()).map(|line| line.saw.clone()).collect();
+        (desk.data.refs.iter().filter(|item| item.kind == "picture").map(|item| item.name.clone()).collect::<Vec<_>>(), work.job.wish, desk.data.brief.clone(), work.job.parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>(), work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>(), past, work.job.made)
+    }).map_err(End::Problem)?;
+    let mut content = vec![];
+    for name in refs.iter().take(2) {
+        let Some(part) = session.picture(name) else { continue };
+        content.push(words("THE PICTURE that the model is made from:"));
+        content.push(message_picture(&part));
+    }
+    if stage == "change" {
+        content.push(words("THE MODEL BEFORE (front, at an angle, back):"));
+        content.extend_from_slice(before);
+        content.push(words("THE MODEL NOW, from the same sides:"));
+        content.extend(sides(session, &[0, 35, 180]).await);
+    } else {
+        // The engine turns the picture upright and lays both on one scale. Without a picture it has nothing to say.
+        if !refs.is_empty() && let Ok(result) = session.tool("bb_match", json!({})).await && result["isError"] != true {
+            content.push(words("Both upright on one scale. Red: missing in the model, blue: too much, amber: other colour."));
+            for part in result["content"].as_array().into_iter().flatten() {
+                content.push(if part["type"] == "image" { message_picture(part) } else { words(measured(part["text"].as_str().unwrap_or(""), stage)) });
+            }
+        }
+        content.push(words("THE MODEL: front, at an angle, from the side, back:"));
+        content.extend(sides(session, &[0, 40, 90, 180]).await);
+        content.push(words("CLOSE-UPS from the front, then at an angle, top to bottom:"));
+        for yaw in [0, 40] {
+            let large = session.act("render", json!([{ "yaws": [yaw], "pitch": if yaw == 0 { 0 } else { 28 }, "size": 2000, "type": "image/png" }])).await.unwrap_or_default();
+            if let Some(png) = large[0].as_str().and_then(from_url) { content.extend(pieces(&png).iter().map(|piece| picture(piece))) }
+        }
+        if stage == "animation" { content.extend(film(session).await) }
+    }
+    if content.iter().filter(|part| part["type"] == "image").count() < 2 { return Ok(vec![]) }
+    let mut about = vec![];
+    if !brief.trim().is_empty() { about.push(format!("The customer wrote: \"{brief}\"")) }
+    if !wish.is_empty() { about.push(format!("The customer also wishes: \"{wish}\". Where this differs from the picture, the wish counts.")) }
+    if made.java() && made.kind != "creature" { about.push("It is for plain Minecraft: each cube turns around one axis only, by 22.5 or 45 degrees, and nothing can move. Ask for nothing that breaks this; angular curves are right here.".into()) }
+    if !changes.is_empty() { about.push(format!("The customer asked for these changes:\n{}", changes.join("\n"))) }
+    if !parts.is_empty() { about.push(format!("Main parts: {}", parts.join(", "))) }
+    if !past.is_empty() { about.push(format!("Found in earlier rounds: {}. Say it again only if it is still plainly there.", past.join("; "))) }
+    let what = match stage {
+        "shape" => "This is the SHAPE, shown as plain clay: say nothing about colour or texture. Judge, in this order: does the outline agree with the picture, part by part (width, length, direction, where it is widest, missing hooks, points, claws)? Is the outline made well: smooth curves out of long turned cubes, or a staircase of little ones? claws that taper in one bend, or finger joints and crumbs? (A point ends in a cube about 0.35 wide: that is as sharp as cubes get, and small shoulders on the way to it are fine.) Is there real depth: a blade thick in the middle and thin at the edge, a round grip, a guard that wraps around, or flat plates stacked on each other? Loose bits, holes, parts that hang in the air?",
+        "texture" => "This is the TEXTURE. The shape is settled. Judge: do colours, contrast and materials agree with the picture? Does ONE drawing run on over all the cubes of a surface, or does every cube have its own frame, gradient or pattern, so that it looks chopped into blocks? Do veins, scales and cracks go on across the borders? Is there noise without meaning, blur, flat unpainted areas, a wrong side? Thin lines are meant to be thin: one or two texture pixels, broken only where the picture breaks them. Does what shines in the picture shine here?",
+        "animation" => "This is the FINISHED model with its movement (the last pictures are moments of it). Judge it as a whole beside the picture, the way a customer would on receiving it: anything that is still plainly wrong in shape, texture or movement: parts that come apart or cut through each other while moving, movement that is too large, jerky or pointless, light or lightning that covers what it should decorate. Small movement is right for a weapon or a tool: as long as something is alive, do not ask for more. Settled matters of taste stay settled.",
+        _ => "This is a CHANGE to a finished model. Judge only: is each wish done, clearly enough to be seen at first glance? Has anything else been damaged or altered?",
+    };
+    content.push(words(format!(r#"You are the art director of a studio that makes Minecraft models, and you see this piece for the first time. It is built from cubes, up to about 300 of them, turned freely, with pixel textures: do not ask for what cubes cannot do.
+{}
+
+{what}
+
+Be strict and fair. Name only what a person who loves such models would notice within a few seconds and be bothered by, the worst first, five at most. What is good enough passes: then the list is empty. No guesses about what you cannot see.
+
+Answer with nothing but this JSON:
+{{"good": true or false, "found": [{{"part": "the part", "saw": "what is wrong, in {language}, for the customer, one short plain sentence in the past tense, such as: The blade was too narrow.", "does": "what is done about it, in {language}, one short sentence, such as: Making it wider.", "fix": "for the modeller, in English: exactly what to do, with sizes in model pixels or proportions read off the pictures, and how far, so that the repair does not overshoot"}}]}}"#, about.join("\n"), language = lang::name())));
+    let mut talk = Talk::start(&session.app, None, "").map_err(End::Problem)?;
+    talk.say(content).await;
+    match talk.turn(None).await {
+        Turn::Done(answer) => {
+            let answer = claude::object(&answer).unwrap_or_default();
+            if answer["good"] == true { return Ok(vec![]) }
+            let word = |item: &Value, name: &str| item[name].as_str().unwrap_or("").trim().to_string();
+            Ok(answer["found"].as_array().into_iter().flatten().take(5).map(|item| Found { part: word(item, "part"), saw: word(item, "saw"), does: word(item, "does"), fix: word(item, "fix") }).filter(|item| !item.fix.is_empty()).collect())
+        }
+        // The one that builds would run into the same. But a look that fails for a moment does not hold up the work.
+        Turn::Trouble(trouble) if trouble.kind != "busy" => Err(End::Trouble(trouble)),
+        _ => Ok(vec![]),
+    }
+}
+/// Six moments of how it moves. Not evenly spread: a texture that repeats each second would look frozen.
+async fn film(session: &Session) -> Vec<Value> {
+    const FPS: u64 = 20;
+    let clip = session.act("facts", json!([])).await.ok().and_then(|facts| facts["clips"][0]["uuid"].as_str().map(str::to_string));
+    let ask = |from: u64, count: u64| json!([{ "uuid": clip, "yaw": 20, "pitch": 12, "size": 560, "type": "image/png", "fps": FPS, "from": from, "count": count }]);
+    let Ok(first) = session.act("film", ask(0, 1)).await else { return vec![] };
+    let total = first["total"].as_u64().unwrap_or(0);
+    if total < 2 { return vec![] }
+    let mut moments = vec![words(format!("Moments of its movement, which takes {:.1} seconds and then begins again. Between them it moves smoothly; what glows or flickers in the texture changes too:", total as f64 / FPS as f64))];
+    for part in [0.0, 0.21, 0.36, 0.55, 0.68, 0.89] {
+        let at = (part * total as f64) as u64;
+        let Ok(piece) = session.act("film", ask(at, 1)).await else { break };
+        if let Some(png) = piece["pictures"][0].as_str().and_then(from_url) { moments.extend([words(format!("at {:.2} s", at as f64 / FPS as f64)), picture(&png)]) }
+    }
+    moments
+}
+/// Three pieces of a picture along its longer side, enlarged: tips, joints and scales are a few pixels in the whole.
+fn pieces(png: &[u8]) -> Vec<Vec<u8>> {
+    let Ok(whole) = image::load_from_memory(png) else { return vec![] };
+    let whole = whole.to_rgba8();
+    let ground = *whole.get_pixel(0, 0);
+    let (mut left, mut top, mut right, mut bottom) = (whole.width(), whole.height(), 0, 0);
+    for (x, y, pixel) in whole.enumerate_pixels() {
+        if *pixel != ground { (left, top, right, bottom) = (left.min(x), top.min(y), right.max(x + 1), bottom.max(y + 1)) }
+    }
+    if right <= left || bottom <= top { return vec![] }
+    let (wide, tall) = (right - left, bottom - top);
+    (0..3).filter_map(|n| {
+        let piece = if tall >= wide { image::imageops::crop_imm(&whole, left, top + tall * n / 3, wide, (tall / 3).max(1)) } else { image::imageops::crop_imm(&whole, left + wide * n / 3, top, (wide / 3).max(1), tall) }.to_image();
+        let mut out = std::io::Cursor::new(vec![]);
+        image::DynamicImage::ImageRgba8(piece).thumbnail(900, 900).write_to(&mut out, image::ImageFormat::Png).ok()?;
+        Some(out.into_inner())
+    }).collect()
+}
+/// What the engine measured, without its advice for the one that builds, and in the shape without the colours of the clay.
+fn measured(said: &str, stage: &str) -> String {
+    let said = said.split("\nNext:").next().unwrap_or("");
+    said.lines().filter(|line| stage != "shape" || !line.to_lowercase().contains("colo")).collect::<Vec<_>>().join("\n").chars().take(1500).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn close_ups() {
+        let mut whole = image::RgbaImage::new(400, 900);
+        for (x, y) in (100..160).flat_map(|x| (50..850).map(move |y| (x, y))) { whole.put_pixel(x, y, image::Rgba([200, 0, 0, 255])) }
+        let mut png = std::io::Cursor::new(vec![]);
+        image::DynamicImage::ImageRgba8(whole).write_to(&mut png, image::ImageFormat::Png).unwrap();
+        let sizes: Vec<_> = pieces(png.get_ref()).iter().map(|piece| image::load_from_memory(piece).unwrap()).map(|piece| (piece.width(), piece.height())).collect();
+        assert_eq!(sizes.len(), 3);
+        assert!(sizes.iter().all(|(wide, tall)| tall > &(wide * 4)), "{sizes:?}");
+        assert!(pieces(b"none").is_empty());
+    }
+    #[test]
+    fn only_what_was_measured() {
+        assert_eq!(measured("Outline 87%\nColours 40% off\nNext: bb_build", "shape"), "Outline 87%");
+        assert_eq!(measured("Outline 87%\nColours 40% off", "texture"), "Outline 87%\nColours 40% off");
+    }
+}

@@ -1,0 +1,170 @@
+// What nearly every model needs worked out, in front of every desk_script. Points are model pixels, [x, y] seen from the
+// front or [x, y, z]. Every helper returns cubes for bb_build, which wants exact: true for them.
+const near = (value) => Math.round(value * 1000) / 1000;
+const V = {
+	add: (a, b) => a.map((v, i) => v + b[i]),
+	sub: (a, b) => a.map((v, i) => v - b[i]),
+	mul: (a, k) => a.map((v) => v * k),
+	dot: (a, b) => a.reduce((sum, v, i) => sum + v * b[i], 0),
+	len: (a) => Math.hypot(...a),
+	unit: (a) => V.mul(a, 1 / (V.len(a) || 1)),
+	cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]],
+	mid: (a, b, k = 0.5) => a.map((v, i) => v * (1 - k) + b[i] * k),
+};
+/** From the grid of bb_reference (column, row) to the model: the front looks at you, so left in the picture is +x. */
+const grid = (middle, bottom, scale = 1) => ([column, row, ...rest]) => [near((middle - column) * scale), near((bottom - row) * scale), ...rest];
+/** A cube around `centre` with its own x and y axis. size: along x, y and the third. */
+function turned(name, bone, centre, x, y, size) {
+	const z = V.cross(x, y), degrees = 180 / Math.PI;
+	return {
+		name, bone, size: size.map(near), from: centre.map((v, i) => near(v - size[i] / 2)), pivot: centre.map(near),
+		rotation: [Math.atan2(y[2], z[2]), Math.asin(Math.max(-1, Math.min(1, -x[2]))), Math.atan2(x[1], x[0])].map((angle) => near(angle * degrees)),
+	};
+}
+/** A bar from a to b. `face`: where its depth points, the front if left out. over: how far it goes on at both ends. */
+function between(name, bone, a, b, width, depth = width, { over = 0, face = [0, 0, 1] } = {}) {
+	[a, b] = [a, b].map(([x, y, z = 0]) => [x, y, z]);
+	const y = V.unit(V.sub(b, a));
+	let x = V.cross(y, face);
+	if (V.len(x) < 1e-6) x = V.cross(y, [1, 0, 0]);
+	return turned(name, bone, V.mid(a, b), V.unit(x), y, [width, V.len(V.sub(b, a)) + 2 * over, depth]);
+}
+/** A smooth line through the points, `parts` pieces between two of them. Further numbers of a point go along. */
+function smooth(points, parts = 3) {
+	const out = [];
+	for (let i = 0; i + 1 < points.length; i++) {
+		const [p, q, r, s] = [points[i - 1] ?? points[i], points[i], points[i + 1], points[i + 2] ?? points[i + 1]];
+		for (let j = 0; j < parts; j++) {
+			const t = j / parts;
+			out.push(q.map((v, k) => 0.5 * (2 * v + (r[k] - p[k]) * t + (2 * p[k] - 5 * v + 4 * r[k] - s[k]) * t * t + (3 * v - p[k] - 3 * r[k] + s[k]) * t * t * t)));
+		}
+	}
+	return [...out, [...points.at(-1)]];
+}
+/** Claw, horn, tail, vine: points [x, y, z, width], thick first, the last with width 0.3 to 0.4. depth: of the width, 1 is round. */
+function claw(name, bone, points, { parts = 2, depth = 0.8, over = 0.25 } = {}) {
+	const line = smooth(points, parts);
+	return line.slice(1).map((b, i) => {
+		const a = line[i], width = (a[3] + b[3]) / 2, last = i === line.length - 2;
+		const [from, to] = [a.slice(0, 3), b.slice(0, 3)], way = V.unit(V.sub(to, from));
+		// Each reaches into the one before it, and no two next to each other end in the same plane.
+		return between(`${name}_${i + 1}`, bone, V.sub(from, V.mul(way, i ? over * width : 0)), V.add(to, V.mul(way, last ? 0 : over * width)), width, width * depth + (i % 2) * 0.08);
+	});
+}
+/** A ring or a part of one, in degrees, seen from the front. */
+function ring(name, bone, [x, y, z = 0], radius, width, depth, { count = 12, from = 0, to = 360 } = {}) {
+	const at = (angle) => [x + radius * Math.cos(angle * Math.PI / 180), y + radius * Math.sin(angle * Math.PI / 180), z];
+	const step = (to - from) / count, over = width / 2 * Math.tan(Math.abs(step) * Math.PI / 360);
+	return Array.from({ length: count }, (_, i) => between(`${name}_${i + 1}`, bone, at(from + i * step), at(from + (i + 1) * step), width, depth + (i % 2) * 0.06, { over }));
+}
+/** The outline made smaller by d on all sides, for the thicker middle of a blade. */
+function shrink(outline, d) {
+	const n = outline.length, sign = area(outline) > 0 ? 1 : -1;
+	return outline.map((p, i) => {
+		const a = V.unit(V.sub(p, outline[(i + n - 1) % n])), b = V.unit(V.sub(outline[(i + 1) % n], p));
+		const inward = V.unit([-(a[1] + b[1]) * sign, (a[0] + b[0]) * sign]);
+		return V.add(p, V.mul(inward, Math.min(d / Math.max(0.35, V.dot(inward, [-a[1] * sign, a[0] * sign])), d * 2.5)));
+	});
+}
+const area = (outline) => outline.reduce((sum, a, i) => { const b = outline[(i + 1) % outline.length]; return sum + a[0] * b[1] - b[0] * a[1]; }, 0) / 2;
+function inside([x, y], outline) {
+	let is = false;
+	for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) {
+		const a = outline[i], b = outline[j];
+		if (a[1] > y !== b[1] > y && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) is = !is;
+	}
+	return is;
+}
+/** Is the point in the outline, or no more than `slack` beside it? */
+function holds(p, outline, slack) {
+	if (inside(p, outline)) return true;
+	for (let i = 0; i < outline.length; i++) {
+		const a = outline[i], b = outline[(i + 1) % outline.length], dx = b[0] - a[0], dy = b[1] - a[1];
+		const t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+		if ((p[0] - a[0] - t * dx) ** 2 + (p[1] - a[1] - t * dy) ** 2 <= slack * slack) return true;
+	}
+	return false;
+}
+/**
+ * Fills an outline [[x, y], ..] with long turned cubes that lie flush along its edges: smooth outside, no steps, points
+ * that end in points. strip: widest cube along an edge. z: its middle. Sharp blade: cover(whole outline, 0.5 deep), then
+ * cover(shrink(outline, 1.5), 1.4 deep), then cover(shrink(outline, 3), 2.2 deep).
+ */
+function cover(name, bone, outline, depth, { strip = 3, slack = 0.12, z = 0, fill = 14, step = 0.5 } = {}) {
+	const P = area(outline) > 0 ? outline : [...outline].reverse(), n = P.length, laid = [], out = [];
+	const at = (r, u, v) => [r.c[0] + r.d[0] * u - r.d[1] * v, r.c[1] + r.d[1] * u + r.d[0] * v];
+	const meet = (p, q) => [p.d, [-p.d[1], p.d[0]], q.d, [-q.d[1], q.d[0]]].every((axis) => {
+		const reach = (r) => r.u * Math.abs(V.dot(r.d, axis)) + r.v * Math.abs(r.d[0] * axis[1] - r.d[1] * axis[0]);
+		return Math.abs(V.dot(V.sub(p.c, q.c), axis)) < reach(p) + reach(q) - 0.04;
+	});
+	const lay = (c, d, long, wide) => {
+		const r = { c, d, u: long / 2, v: wide / 2, level: 0 };
+		// Where two lie over each other one is a little deeper, or they would flicker.
+		const taken = laid.filter((other) => meet(other, r)).map(({ level }) => level);
+		while (taken.includes(r.level)) r.level++;
+		laid.push(r);
+		out.push(between(`${name}_${out.length + 1}`, bone, [...at(r, -r.u, 0), z], [...at(r, r.u, 0), z], wide, depth + r.level * 0.06));
+	};
+	const bent = (i) => { const [a, b, c] = [P[(i + n - 1) % n], P[i % n], P[(i + 1) % n]]; return (b[0] - a[0]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[0] - b[0]) < -0.02; };
+	const widest = (a, d, long) => {
+		const fits = (w) => {
+			const count = Math.min(14, Math.max(2, Math.ceil(long / 0.4)));
+			for (let i = 0; i <= count; i++) if (!holds([a[0] + d[0] * long * i / count - d[1] * w, a[1] + d[1] * long * i / count + d[0] * w], P, slack)) return false;
+			return true;
+		};
+		let w = 0.2;
+		while (w < strip && fits(w + 0.2)) w += 0.2;
+		return Math.max(0.35, w);
+	};
+	const along = (a, d, long, again) => {
+		const w = widest(a, d, long), half = long / 2, m = [a[0] + d[0] * half, a[1] + d[1] * half];
+		if (again && long > 1.6 && w < strip * 0.7 && Math.max(widest(a, d, half), widest(m, d, half)) > w * 1.6 + 0.3) return void (along(a, d, half, again - 1), along(m, d, half, again - 1));
+		lay([m[0] - d[1] * w / 2, m[1] + d[0] * w / 2], d, long, w);
+	};
+	// At a sharp point both edges stay back a little, or their corners would stick out of it.
+	const back = P.map((p, i) => {
+		if (bent(i)) return 0;
+		const u = V.sub(P[(i + n - 1) % n], p), v = V.sub(P[(i + 1) % n], p), angle = Math.acos(Math.max(-1, Math.min(1, V.dot(V.unit(u), V.unit(v)))));
+		return angle > 1.25 ? 0 : Math.min(0.5 / Math.tan(angle), V.len(u) * 0.4, V.len(v) * 0.4, 2);
+	});
+	for (let i = 0; i < n; i++) {
+		const next = (i + 1) % n, way = V.sub(P[next], P[i]), whole = V.len(way), d = V.unit(way);
+		if (whole < 0.05) continue;
+		const start = bent(i) ? -Math.min(0.5, whole * 0.3) : back[i], stop = whole + (bent(next) ? Math.min(0.5, whole * 0.3) : -back[next]);
+		along(V.add(P[i], V.mul(d, start)), d, stop - start, 2);
+	}
+	// What is still open in the middle: again and again the cube that closes most of it.
+	const within = (p, r) => { const x = p[0] - r.c[0], y = p[1] - r.c[1]; return Math.abs(x * r.d[0] + y * r.d[1]) <= r.u + 0.03 && Math.abs(-x * r.d[1] + y * r.d[0]) <= r.v + 0.03; };
+	const [xs, ys] = [P.map(([x]) => x), P.map(([, y]) => y)];
+	let open = [], all = 0;
+	for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) if (inside([x, y], P) && ++all && !laid.some((r) => within([x, y], r))) open.push([x, y]);
+	const ways = [0];
+	for (const [, angle] of P.map((a, i) => { const e = V.sub(P[(i + 1) % n], a); return [V.len(e), ((Math.atan2(e[1], e[0]) % (Math.PI / 2)) + Math.PI / 2) % (Math.PI / 2)]; }).sort((a, b) => b[0] - a[0])) if (ways.length < 5 && ways.every((other) => Math.abs(other - angle) > 0.08)) ways.push(angle);
+	for (let round = 0; round < fill && open.length > Math.max(1, all * 0.012); round++) {
+		let best = null;
+		for (let k = 0; k < open.length; k += Math.max(1, Math.floor(open.length / 8))) for (const angle of ways) {
+			const middle = { c: open[k], d: [Math.cos(angle), Math.sin(angle)] }, e = [0.15, 0.15, 0.15, 0.15], grows = [true, true, true, true];
+			for (let g = 0; g < 80 && grows.includes(true); g++) for (let side = 0; side < 4; side++) if (grows[side]) {
+				e[side] += 0.5;
+				const [low, high] = side < 2 ? [-e[3], e[2]] : [-e[1], e[0]], count = Math.min(12, Math.max(2, Math.ceil((high - low) / 0.5)));
+				for (let i = 0; i <= count && grows[side]; i++) {
+					const v = low + (high - low) * i / count;
+					grows[side] = holds(side === 0 ? at(middle, e[0], v) : side === 1 ? at(middle, -e[1], v) : side === 2 ? at(middle, v, e[2]) : at(middle, v, -e[3]), P, 0.05);
+				}
+				if (!grows[side]) e[side] -= 0.5;
+			}
+			const r = { c: at(middle, (e[0] - e[1]) / 2, (e[2] - e[3]) / 2), d: middle.d, u: (e[0] + e[1]) / 2, v: (e[2] + e[3]) / 2 };
+			if (Math.min(r.u, r.v) < 0.25) continue;
+			const closes = open.reduce((sum, p) => sum + within(p, r), 0);
+			if (!best || closes > best.closes) best = { closes, r };
+		}
+		if (!best?.closes) break;
+		lay(best.r.c, best.r.d, best.r.u * 2, best.r.v * 2);
+		open = open.filter((p) => !within(p, best.r));
+	}
+	print(`${name}: ${out.length} cubes, ${Math.round(100 - 100 * open.length / (all || 1))}% of the outline closed`);
+	return out;
+}
+/** Steps for bb_paint in the same coordinates, on over all cubes of a bone, both sides and the edges. */
+const line = (on, points, color, width = 0.5, more = {}) => ({ op: 'line', on, points, color, width, side: 'front', both: true, walls: true, space: 'model', ...more });
+const patch = (on, points, color, more = {}) => ({ op: 'area', on, points, color, side: 'front', both: true, walls: true, space: 'model', ...more });

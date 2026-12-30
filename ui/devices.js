@@ -1,5 +1,5 @@
 // Lets a phone or tablet in, one at a time, and shows who is in.
-import { ask, dialog, h, quietly, show, toast } from './dom.js';
+import { ask, dialog, h, head, quietly, show, toast } from './dom.js';
 import { date, t } from './lang.js';
 
 const day = (at) => date(at, { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' });
@@ -10,8 +10,7 @@ export function openDevices(network) {
 	let code, known;
 
 	const lan = h('input', { type: 'checkbox', role: 'switch', checked: network.on, onchange: () => quietly(ask('network', lan.checked).then(() => fresh(), () => (lan.checked = !lan.checked))) });
-	const node = dialog('devices-dialog',
-		h('.dialog-head', h('h2', t('phone.title')), h('button.x', { 'aria-label': t('phone.close'), onclick: () => node.close() }, '×')),
+	const node = dialog('devices', head(t('phone.title'), null, () => node.close()),
 		h('label.switch-row', lan, h('span', h('strong', t('phone.allow')), h('small', t('phone.allowAbout')))),
 		pairing, paired);
 
@@ -34,9 +33,7 @@ export function openDevices(network) {
 		known = all.length;
 		show(paired, [all, lan.checked], () => (all.length ? [h('h3', t('phone.devices')), h('ul.devices', all.map((device) => h('li',
 			h('.who', h('strong', device.name), h('small', device.seen ? t('phone.seen', { date: day(device.seen) }) : '')),
-			h('label.check', { title: t('phone.typesAbout') }, h('input', { type: 'checkbox', role: 'switch', checked: device.type, onchange: (e) => quietly(ask('allow', device.id, { type: e.target.checked }).catch((error) => ((e.target.checked = !e.target.checked), Promise.reject(error)))) }), t('phone.types')),
-			h('button.small', { onclick: () => quietly(ask('forget', device.id).then(() => ((known = null), who()))) }, t('mat.remove'))))),
-			h('p.hint', t('phone.may'))] : null));
+			h('button.small', { onclick: () => quietly(ask('forget', device.id).then(() => ((known = null), who()))) }, t('phone.forget')))))] : null));
 	}
 	function left() {
 		return code ? Math.max(0, Math.ceil((code.until - Date.now()) / 1000)) : 0;

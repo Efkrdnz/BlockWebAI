@@ -14,7 +14,8 @@ const files = ['ui', 'src', 'frame'].flatMap((folder) => readdirSync(join(root, 
 const code = files.map((file) => ({ file, text: read(file).split('#[cfg(test)]')[0].replace(/\/\*\*.*?\*\//gs, '') }));
 
 const forms = (text) => (typeof text === 'string' ? [text] : Object.values(text));
-const blanks = (text) => forms(text).map((form) => [...new Set(form.match(/\{\w+\}/g) ?? [])].sort().join());
+/** “Change it” may leave out the number that “Make 3 changes” needs. */
+const blanks = (text) => forms(text.other ?? text).map((form) => [...new Set(form.match(/\{\w+\}/g) ?? [])].sort().join());
 
 test('all languages have the same texts, with the same blanks', () => {
 	const [first, ...others] = names;
@@ -33,7 +34,7 @@ test('every text that is used exists, and every text is used', () => {
 	for (const { file, text } of code) {
 		// 'go.start' as a word of its own, and '@past.back|3' as the program writes it down.
 		for (const [, key] of text.matchAll(/['"`]@?([a-z]+(?:\.\w+)+)(?=['"`|])/gi)) {
-			if (!families.has(key.split('.')[0]) || /\.(json|js|rs|cmd|exe)$/.test(key)) continue;
+			if (!families.has(key.split('.')[0]) || /\.(json|js|rs|cmd|exe|bbmodel|zip)$/.test(key)) continue;
 			assert.ok(key in languages.en, `${file} uses ${key}, which is in no language`);
 			used.add(key);
 		}

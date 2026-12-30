@@ -2,7 +2,8 @@
 use std::{env, path::PathBuf, process::{Command, Stdio}};
 
 /// Browsers that know app windows. Edge is on every Windows.
-fn browsers() -> Vec<PathBuf> {
+pub fn browsers() -> Vec<PathBuf> {
+    if let Some(own) = env::var_os("BLOCKWEBAI_BROWSER") { return Some(PathBuf::from(own)).filter(|file| file.is_file()).into_iter().collect() }
     let mut found: Vec<PathBuf> = vec![];
     if cfg!(windows) {
         let bases = ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"].iter().filter_map(|name| env::var_os(name).map(PathBuf::from)).collect::<Vec<_>>();

@@ -2,6 +2,7 @@
 import { clayOf, current, isDone, pictureOf, spins, STEPS, swaying, draw, words } from './card.js';
 import { ask, h, narrow, quietly, show, toast } from './dom.js';
 import { Expert } from './expert.js';
+import { filmed } from './film.js';
 import { fixesOf, Popover, say } from './fix.js';
 import { date, said, t } from './lang.js';
 import { open, View } from './model.js';
@@ -31,6 +32,7 @@ export class JobPage {
 		this.stage = h('.stage', this.scene, this.under, this.bar);
 		this.versions = h('.versions', { role: 'group', 'aria-label': t('job.versions') });
 		this.side = h('aside.side');
+		this.film = h('.films');
 		this.left = h('section.left', h('.head', h('button.bare', { onclick: () => app.home() }, t('job.back')), this.name, this.modes), this.stage, this.versions);
 		this.node = h('.job', this.left, this.side);
 		this.views = [];
@@ -270,7 +272,10 @@ export class JobPage {
 		const version = current(job);
 		const last = job.versions.at(-1);
 		const kept = saved(job.id);
-		show(this.side, [job, this.views[0]?.model?.parts.map(({ key }) => key), this.beside, words(job, state).toString(), kept, this.fixes.list.map((fix) => say(fix)), narrow(), state.settings.expert, state.trouble?.kind], () => {
+		// Has its own rhythm: progress must not redraw the rest, and the rest must not stop a video that plays.
+		show(this.film, [version?.n, job.film, job.film ? Math.ceil((job.film.ready - Date.now()) / 60_000) : 0, job.films, job.filmProblem, state.films, state.settings.film, narrow()], () => (version ? filmed(job, state, version) : null));
+		const { film, films, filmProblem, ...rest } = job;
+		show(this.side, [rest, this.views[0]?.model?.parts.map(({ key }) => key), this.beside, words(job, state).toString(), kept, this.fixes.list.map((fix) => say(fix)), narrow(), state.settings.expert, state.trouble?.kind], () => {
 			if (job.state === 'fixing') return [
 				h('p.lead', h('strong', spins(job, state) ? h('span.spin') : null, t('fixing.title', { n: job.changes.length })), h('span.dim-text', job.changes.map(({ label }) => [label, h('br')]))),
 				h('p.dim-text', state.trouble || !state.window ? words(job, state) : t(job.live.checking ? 'state.comparing' : job.quick ? 'fixing.quick' : 'fixing.about')),
@@ -288,6 +293,7 @@ export class JobPage {
 				h('p.lead', h('strong', t(old ? 'finished.old' : 'finished.title')), h('span.dim-text', old ? t('finished.oldAbout', { title: said(version.title) }) : [job.about, ' ', version ? t('finished.cubes', { n: version.cubes }) : ''])),
 				this.#problem(job),
 				!version ? null : kept ? this.#kept(kept, version) : press('save.open', () => save(job, state, version, () => this.#aside()), '.main'),
+				version ? this.film : null,
 				version ? h('.right', h('h3', t('job.notRight')), this.#fixList(t(narrow() ? 'job.tapPart' : 'job.clickPart')), this.#names()) : null,
 				h('.right', press('job.again', async () => {
 					await ask('again', job.id);

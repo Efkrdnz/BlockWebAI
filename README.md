@@ -11,6 +11,7 @@ Drop pictures, get Minecraft models. Each picture becomes its own model: shaped,
 - **You fix by clicking.** Click a part, pick *Thinner*, *Longer*, *Smoother*, a colour or *Not like the picture*. You see the old and the new one side by side and keep the one you like. Every version stays.
 - **It fits your mod.** Item, block, entity or armor, for GeckoLib 4 or plain Java, 1.20.1 or 1.21.1. *Save for my mod* writes the files into the right places of your project, or gives you a zip.
 - **Blockbench is there** when you want it: *Edit it myself in Blockbench* opens the model in the same window, with the AI's terminal beside it.
+- **A video of the build.** One press on a finished model films how it is built in Blockbench, part by part: 60 pictures a second, wide or tall, about 30, 60 or 90 seconds, as an mp4. The AI plans the order. It is a replay of the finished model, not a recording of the first time.
 - **On the phone too.** Pair it with a code on the same Wi-Fi to drop pictures, watch and correct.
 
 ![A model beside its picture](docs/beside.png)
@@ -35,6 +36,8 @@ Your models are kept in the `BlockWebAI` folder inside your Documents folder, on
 | `--silent` | Opens no window and prints the address |
 | `--port 48620` | Uses another port |
 | `BLOCKWEBAI_HOME` | Environment variable: another folder for the files |
+
+The build video is filmed by Chrome, Edge or Brave, unseen in the background. Without one of them, BlockWebAI draws Blockbench's window itself, and its own window has to stay open until the video is ready. Without a graphics card a video can take a quarter of an hour.
 
 The interface is in English. Turkish is in the settings.
 

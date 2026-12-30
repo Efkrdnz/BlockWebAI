@@ -34,7 +34,7 @@ test('every text that is used exists, and every text is used', () => {
 	for (const { file, text } of code) {
 		// 'go.start' as a word of its own, and '@past.back|3' as the program writes it down.
 		for (const [, key] of text.matchAll(/['"`]@?([a-z]+(?:\.\w+)+)(?=['"`|])/gi)) {
-			if (!families.has(key.split('.')[0]) || /\.(json|js|rs|cmd|exe|bbmodel|zip)$/.test(key)) continue;
+			if (!families.has(key.split('.')[0]) || /\.(json|js|rs|md|cmd|exe|bbmodel|zip)$/.test(key)) continue;
 			assert.ok(key in languages.en, `${file} uses ${key}, which is in no language`);
 			used.add(key);
 		}

@@ -52,6 +52,8 @@ class Workshop {
 		else if (event === 'terminal') return terminalNews(data);
 		else if (event === 'host') return void quietly(frames.host(data));
 		else if (event === 'unhost') return frames.unhost(data);
+		else if (event === 'film') return void quietly(frames.film(data));
+		else if (event === 'filmEnd') return frames.unhost({ id: data.key });
 		else if (event === 'device') Object.assign(line.device, data);
 		else if (event === 'job' && this.state) {
 			const { jobs } = this.state;

@@ -57,7 +57,7 @@ async function blockbench() {
 	mkdirSync(join(out, 'dist'));
 	cpSync(join(source, 'dist/bundle.js'), join(out, 'dist/bundle.js'));
 	const page = readFileSync(join(source, 'index.html'), 'utf8');
-	const changed = page.replace(/\s*<link rel="manifest"[^>]*>/, '').replace('<head>', '<head>\n\t<script src="desk/boot.js"></script>').replace('</body>', '\t<script type="module" src="desk/agent.js"></script>\n</body>');
+	const changed = page.replace(/\s*<link rel="manifest"[^>]*>/, '').replace('<head>', '<head>\n\t<script src="desk/boot.js"></script>').replace('</body>', '\t<script type="module">import(new URLSearchParams(location.search).has("film") ? "./desk/film.js" : "./desk/agent.js")</script>\n</body>');
 	if (!changed.includes('desk/boot.js') || !changed.includes('desk/agent.js')) throw new Error("Blockbench's page looks different now.");
 	writeFileSync(join(out, 'index.html'), changed);
 }
@@ -121,6 +121,8 @@ async function engine() {
 	]);
 	const tools = JSON.parse((await import(`${pathToFileURL(join(cache, 'tools.mjs')).href}?${Date.now()}`)).default);
 	writeFileSync(join(dist, 'tools.json'), JSON.stringify({ ...tools, skill: skill(source) }));
+	// The film of how a model is built, see frame/film: loaded in place of the agent when the address asks for it.
+	await build({ entryPoints: { film: join(root, 'frame/film/film.js'), camera: join(root, 'frame/film/camera.js') }, outdir: out, bundle: true, minify: true, format: 'esm', target: 'es2024', logLevel: 'warning' });
 	for (const file of ['boot.js', 'agent.js', 'look.js', 'motion.js']) cpSync(join(root, 'frame', file), join(out, file));
 	cpSync(download('geckolib'), join(out, 'geckolib.js'));
 }

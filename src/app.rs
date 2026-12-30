@@ -1,5 +1,5 @@
 //! The whole program: every model, the windows that look at them, and everything they may ask for.
-use crate::{ai::{self, Size, Terminal}, claude::Trouble, devices::{Device, Devices}, keep, lang::{self, t}, session::{Session, writers}, store::{Change, Desk, Made, Note, STAGES, WAYS, rank}, util::{Answer, now, save, say, short}, web};
+use crate::{ai::{self, Size, Terminal}, claude::Trouble, devices::{Device, Devices}, film, keep, lang::{self, t}, session::{Session, writers}, store::{Change, Desk, Made, Note, STAGES, WAYS, rank}, util::{Answer, now, save, say, short}, web};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}};
@@ -25,6 +25,8 @@ struct Settings {
     /// The user's mod.
     folder: String,
     expert: bool,
+    /// How the last film was to be.
+    film: film::Choice,
     /// An old Claude Code the user wants to keep.
     old_is_fine: String,
     /// What “Terminal” starts, program and arguments.
@@ -33,7 +35,7 @@ struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { network: false, language: String::new(), model: None, quick: false, many: 2, ask: "never".into(), made: WAYS[0].into(), folder: String::new(), expert: false, old_is_fine: String::new(), shell: None }
+        Settings { network: false, language: String::new(), model: None, quick: false, many: 2, ask: "never".into(), made: WAYS[0].into(), folder: String::new(), expert: false, film: film::Choice::default(), old_is_fine: String::new(), shell: None }
     }
 }
 pub struct Client {
@@ -69,6 +71,10 @@ pub struct App {
     /// Signing in and updating, in a terminal of their own.
     pub helper: Arc<Mutex<Terminal>>,
     helping: Mutex<&'static str>,
+    /// Pages that film, by their key.
+    pub rooms: Mutex<HashMap<String, Arc<film::Room>>>,
+    /// Films are made one after another.
+    pub filming: tokio::sync::Mutex<()>,
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, n: usize) -> Answer<T> {
@@ -89,8 +95,10 @@ impl App {
         let writers = writers(&tools["tools"]);
         let app = Arc::new(App {
             devices: Devices::open(program.join("devices.json")), home, program, port, secret: crate::util::secret(), settings: Mutex::new(settings), clients: Mutex::default(),
-            desks: Mutex::default(), sessions: Mutex::default(), network: Mutex::default(), tools, writers, quit: Notify::new(), stirred: Notify::new(), trouble: Mutex::new(None), helper: Arc::default(), helping: Mutex::new(""),
+            desks: Mutex::default(), sessions: Mutex::default(), network: Mutex::default(), tools, writers, quit: Notify::new(), stirred: Notify::new(), trouble: Mutex::new(None), helper: Arc::default(), helping: Mutex::new(""), rooms: Mutex::default(), filming: Default::default(),
         });
+        // What a browser left behind when the program was ended in the middle of a film.
+        let _ = fs::remove_dir_all(app.program.join("film"));
         for desk in Desk::all(&app.home) { let _ = app.take_in(desk); }
         Ok(app)
     }
@@ -213,9 +221,10 @@ impl App {
             "home": self.home.to_string_lossy(),
             "programs": ai::programs(self),
             "os": std::env::consts::OS,
+            "films": film::able(),
             "jobs": jobs,
             "trouble": trouble,
-            "settings": { "quick": settings.quick, "many": settings.many, "ask": settings.ask, "made": settings.made, "folder": settings.folder, "expert": settings.expert, "model": self.model() },
+            "settings": { "quick": settings.quick, "many": settings.many, "ask": settings.ask, "made": settings.made, "folder": settings.folder, "expert": settings.expert, "film": settings.film, "model": self.model() },
             "network": {
                 "on": !self.network.lock().unwrap().is_empty(),
                 "addresses": self.network.lock().unwrap().iter().map(|open| format!("http://{}:{}", open.address, self.port)).collect::<Vec<_>>(),
@@ -274,6 +283,7 @@ impl App {
     }
     async fn remove(&self, session: &Arc<Session>) -> Answer<()> {
         session.halt.notify_waiters();
+        session.film_halt.notify_waiters();
         session.close().await;
         // Not deleted: whoever pressed the wrong button finds it in this folder.
         let bin = self.home.join("removed");
@@ -315,7 +325,7 @@ impl App {
     pub fn idle(&self) -> bool {
         // One lock at a time: a terminal that is just printing holds its own and wants the windows.
         let nobody = self.clients.lock().unwrap().is_empty();
-        nobody && self.network.lock().unwrap().is_empty() && !self.all().iter().any(|session| session.running.load(SeqCst) || session.terminal.lock().unwrap().running())
+        nobody && self.network.lock().unwrap().is_empty() && !self.all().iter().any(|session| session.running.load(SeqCst) || session.film.lock().unwrap().is_some() || session.terminal.lock().unwrap().running())
     }
 
     // ---- everything a window may ask for
@@ -458,9 +468,22 @@ impl App {
                 if done["exists"].is_string() { return Ok(done) }
                 return Ok(json!({ "folder": folder.to_string_lossy(), "files": keep::listed(&done), "said": done["said"] }));
             }
+            "film" => {
+                let choice = arg::<film::Choice>(args, 1)?.sound();
+                film::start(&self.at(id)?, choice.clone())?;
+                self.change_settings(|settings| settings.film = film::Choice { own: false, fresh: false, ..choice });
+            }
+            "filmStop" => self.at(id)?.film_halt.notify_waiters(),
+            "filmRemove" => {
+                let file: String = arg(args, 1)?;
+                let session = self.at(id)?;
+                if session.job(|job| job.reels.iter().any(|reel| reel.file == file))? { let _ = fs::remove_file(session.folder.join("films").join(&file)); }
+                session.set(|work| work.job.reels.retain(|reel| reel.file != file));
+            }
             "chooseFolder" => return Ok(tokio::task::spawn_blocking(keep::choose_folder).await.map_err(|error| error.to_string())??.into()),
             "openFolder" => {
                 let folder = match args[1].as_str() {
+                    Some("films") => self.at(id)?.folder.join("films"),
                     Some("mod") => self.setting(|settings| PathBuf::from(&settings.folder)),
                     _ => self.at(id).map_or(self.home.clone(), |session| session.folder.clone()),
                 };

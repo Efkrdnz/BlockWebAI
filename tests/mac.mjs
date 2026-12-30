@@ -2,7 +2,7 @@
 // Only for a machine that is thrown away afterwards: it writes into the home folder and closes the browsers.
 //   node tests/mac.mjs <BlockWebAI.app> <folder for pictures and notes>
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from './client.mjs';
@@ -61,6 +61,14 @@ say(!existsSync(note), 'and leaves nothing behind');
 const bin = join(homedir(), '.local/bin'), seen = join(homedir(), 'standin');
 for (const folder of [bin, seen]) mkdirSync(folder, { recursive: true });
 writeFileSync(join(seen, 'mood.json'), JSON.stringify({ slow: 4000 }));
+copyFileSync(resolve('tests/lantern/order.json'), join(seen, 'order.json'));
+// A finished model with 254 cubes, made in this program, for its build video.
+const shelf = join(home, 'desks/lantern'), at = Date.now();
+mkdirSync(join(shelf, 'session-A/history'), { recursive: true });
+mkdirSync(join(shelf, 'refs'));
+for (const name of ['history/0001.bbmodel', 'model.bbmodel']) copyFileSync(resolve('tests/lantern/model.bbmodel'), join(shelf, 'session-A', name));
+writeFileSync(join(shelf, 'session-A/history/list.json'), JSON.stringify([{ n: 1, at, file: '0001.bbmodel', by: 'ai', label: '', title: '@title.animation', stage: 'animation', cubes: 254, textures: 2, animations: 1, print: 'x', keep: true }]));
+writeFileSync(join(shelf, 'desk.json'), JSON.stringify({ v: 1, id: 'lantern', name: 'Mushroom lantern', created: at, sessions: [{ slot: 'A', stage: 'animation', job: { state: 'done', finished: true, began: at, ended: at } }] }));
 rmSync(join(bin, 'claude'), { force: true });
 writeFileSync(join(bin, 'claude'), `#!/bin/sh\nSTANDIN='${seen}' exec '${process.execPath}' '${resolve('tests/claude.cjs')}' "$@"\n`, { mode: 0o755 });
 doubleClick();
@@ -70,7 +78,7 @@ me = await Client.local(home, true);
 say(await until(async () => (await now()).jobs.filter((job) => job.state === 'making').length === 2, 60000), 'opened again it goes on by itself: two at once, one waits', states());
 await wait(9000);
 picture('3-being-made');
-say(!!await until(async () => (await now()).jobs.length === 3 && state.jobs.every((job) => job.state === 'done'), 240000), 'all three are finished', state.jobs.map((job) => `${job.state} ${job.problem ?? ''}`.trim()).join(', '));
+say(!!await until(async () => (await now()) && ids.every((id) => state.jobs.find((job) => job.id === id)?.state === 'done'), 240000), 'all three are finished', state.jobs.map((job) => `${job.state} ${job.problem ?? ''}`.trim()).join(', '));
 say(null, 'what the browser draws with', sh(`ps -axo args | grep -o 'use-angle=[a-z-]*' | sort | uniq -c`).replaceAll('\n', ', '));
 await wait(1500);
 picture('4-finished');
@@ -84,6 +92,24 @@ mkdirSync(mod, { recursive: true });
 writeFileSync(join(mod, 'build.gradle'), "plugins { id 'net.neoforged.moddev' version '2.0.1' }\nversion = '1.0'\n");
 const kept = await me.call('save', ids[1], { folder: mod }).catch((error) => ({ error: error.message }));
 say(kept.files?.length >= 3, 'the files for the game are in the mod', JSON.stringify(kept.files ?? kept));
+
+/** Films the lantern, and has Apple's own player look at the result. */
+const film = async (name, choice, minutes) => {
+	const since = Date.now(), lantern = async () => (await now()).jobs.find((job) => job.id === 'lantern.A'), before = (await lantern()).films.length;
+	await me.call('film', 'lantern.A', { length: 30, ending: true, ...choice });
+	await wait(20000);
+	picture(`film-${name}`);
+	const made = await until(async () => { const job = await lantern(); return !job.film && job; }, minutes * 60_000);
+	const reel = made?.films?.length > before && made.films.at(-1);
+	say(!!reel, `a build video, ${name}`, reel ? `${reel.seconds} s, ${Math.round(reel.bytes / 1e6)} MB, by ${reel.by}, took ${Math.round((Date.now() - since) / 1000)} s` : JSON.stringify(made ? made.filmProblem : (await lantern()).film));
+	if (!reel) return void (await me.call('filmStop', 'lantern.A'));
+	const file = join(shelf, 'session-A/films', reel.file), copy = join(out, `film-${name}.mp4`);
+	copyFileSync(file, copy);
+	sh(`qlmanage -t -s 900 -o "${out}" "${copy}"`);
+	say(existsSync(`${copy}.png`) && statSync(`${copy}.png`).size > 20000, "Apple's own reader opens it", sh(`mdimport "${copy}"; sleep 2; mdls -name kMDItemCodecs -name kMDItemDurationSeconds -name kMDItemPixelWidth "${copy}"`).replaceAll('\n', ' '));
+};
+await film('chrome', { tall: false }, 14);
+say(sh(`ps -axo args | grep -- '--headless=new' | grep -v grep`) === '', 'no unseen browser is left');
 
 doubleClick();
 await wait(4000);
@@ -103,6 +129,7 @@ await me.call('change', ids[2], [{ part: 'Blade', bones: ['blade'], wish: 'Blade
 say(await until(async () => (await now()).jobs.find((job) => job.id === ids[2]).compare, 120000), 'Safari runs Blockbench too', JSON.stringify(state.jobs.find((job) => job.id === ids[2])?.problem));
 await wait(2000);
 picture('6-safari-changed');
+await film('safari', { tall: true, own: true }, 14);
 me.close();
 sh('pkill -x Safari');
 

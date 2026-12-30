@@ -18,7 +18,7 @@ fn mime(name: &str) -> &'static str {
     match name.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8", "js" => "text/javascript; charset=utf-8", "css" => "text/css; charset=utf-8", "json" => "application/json", "webmanifest" => "application/manifest+json",
         "svg" => "image/svg+xml", "png" => "image/png", "jpg" | "jpeg" => "image/jpeg", "webp" => "image/webp", "gif" => "image/gif", "ico" => "image/x-icon",
-        "bbmodel" => "application/json",
+        "bbmodel" => "application/json", "mp4" => "video/mp4",
         "woff2" => "font/woff2", "woff" => "font/woff", "ttf" => "font/ttf", "wasm" => "application/wasm",
         _ => "application/octet-stream",
     }
@@ -68,12 +68,12 @@ async fn guard(State(door): State<Door>, ConnectInfo(from): ConnectInfo<SocketAd
     };
     let (true, Some(name)) = (near, name) else { return text(StatusCode::MISDIRECTED_REQUEST, t("error.address")) };
     let path = request.uri().path().to_string();
-    let frames = path == "/ping" || path == "/frame" || path.starts_with("/bb/") || path.starts_with("/fs/");
+    let frames = path == "/ping" || path == "/frame" || path.starts_with("/bb/") || path.starts_with("/fs/") || path.starts_with("/film/");
     if name == Name::Session && !frames { return text(StatusCode::NOT_FOUND, "") }
     // A browser names the page a request comes from. The AI's line comes from no page.
     let origin = request.headers().get(header::ORIGIN).map(|origin| origin.as_bytes() == format!("http://{host}").as_bytes());
     let program = path.starts_with("/mcp/") || path == "/again";
-    let acts = request.method() != Method::GET || path == "/ws" || path == "/frame";
+    let acts = request.method() != Method::GET || path == "/ws" || path == "/frame" || path.ends_with("/line");
     let fits = if program { origin.is_none() && door.here() } else { origin.unwrap_or(!acts) || path == "/ping" };
     if !fits { return text(StatusCode::FORBIDDEN, t("error.otherPage")) }
     let mut answer = next.run(request).await;
@@ -177,11 +177,38 @@ async fn begin(State(door): State<Door>, _: Known, Query(New { file, wish, quick
         Err(problem) => (StatusCode::BAD_REQUEST, problem).into_response(),
     }
 }
-async fn desk_file(State(door): State<Door>, _: Known, Path(address): Path<String>) -> Response {
+async fn desk_file(State(door): State<Door>, _: Known, Path(address): Path<String>, headers: HeaderMap) -> Response {
+    if address.ends_with(".mp4") { return film(&door, &address, &headers).await }
     let Some(data) = door::below(&door.app.home.join("desks"), &address).ok().and_then(|path| std::fs::read(path).ok()) else { return StatusCode::NOT_FOUND.into_response() };
     // Named by a fresh number each, so they never change. Marked pictures do.
     let keep = if address.contains("/history/") { "private, max-age=86400" } else { "no-cache" };
     ([(header::CONTENT_TYPE, mime(&address)), (header::CACHE_CONTROL, keep), (header::CONTENT_SECURITY_POLICY, DROPPED)], data).into_response()
+}
+/// A player asks for a film piece by piece, and Safari plays nothing else.
+async fn film(door: &Door, address: &str, headers: &HeaderMap) -> Response {
+    let Ok(path) = door::below(&door.app.home.join("desks"), address) else { return StatusCode::NOT_FOUND.into_response() };
+    let wanted = headers.get(header::RANGE).and_then(|range| range.to_str().ok()).and_then(|range| range.strip_prefix("bytes=")?.split_once('-')).map(|(from, to)| (from.parse::<u64>().ok(), to.parse::<u64>().ok()));
+    let read = tokio::task::spawn_blocking(move || -> std::io::Result<(Vec<u8>, u64, u64, u64)> {
+        use std::io::{Read, Seek, SeekFrom};
+        let mut file = std::fs::File::open(path)?;
+        let whole = file.metadata()?.len();
+        let (from, to) = match wanted {
+            Some((Some(from), to)) => (from, to.unwrap_or(from + (4 << 20) - 1)),
+            Some((None, Some(last))) => (whole.saturating_sub(last), whole),
+            _ => (0, whole),
+        };
+        let to = to.min(whole.saturating_sub(1));
+        if from > to { return Ok((vec![], from, to, whole)) }
+        file.seek(SeekFrom::Start(from))?;
+        let mut data = vec![0; (to - from + 1) as usize];
+        file.read_exact(&mut data)?;
+        Ok((data, from, to, whole))
+    }).await;
+    let Ok(Ok((data, from, to, whole))) = read else { return StatusCode::NOT_FOUND.into_response() };
+    if data.is_empty() { return (StatusCode::RANGE_NOT_SATISFIABLE, [(header::CONTENT_RANGE, format!("bytes */{whole}"))]).into_response() }
+    let shared = [(header::CONTENT_TYPE, "video/mp4".to_string()), (header::ACCEPT_RANGES, "bytes".into()), (header::CACHE_CONTROL, "private, max-age=86400".into())];
+    if wanted.is_none() { return (shared, data).into_response() }
+    (StatusCode::PARTIAL_CONTENT, shared, [(header::CONTENT_RANGE, format!("bytes {from}-{to}/{whole}"))], data).into_response()
 }
 fn download(name: &str, ending: &str, data: Vec<u8>) -> Response {
     let name: String = format!("{name}{ending}").bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect();
@@ -218,6 +245,27 @@ async fn ai_line(State(door): State<Door>, Path(id): Path<String>, headers: Head
     let session = door.app.at(&id).ok();
     let Some(session) = session.filter(|session| same(&session.key, bearer(&headers))) else { return StatusCode::FORBIDDEN.into_response() };
     mcp::answer(&door.app, &session, &body).await
+}
+
+// ---- a page that films, see film.rs
+
+fn room(door: &Door, key: &str) -> Option<Arc<crate::film::Room>> {
+    door.here().then(|| door.app.rooms.lock().unwrap().iter().find(|(known, _)| same(known, key)).map(|(_, room)| room.clone())).flatten()
+}
+async fn film_line(State(door): State<Door>, Path(key): Path<String>, upgrade: WebSocketUpgrade) -> Response {
+    let Some(room) = room(&door, &key) else { return StatusCode::FORBIDDEN.into_response() };
+    upgrade.max_message_size(64 << 20).max_frame_size(64 << 20).on_upgrade(move |socket| room.serve(socket))
+}
+#[derive(Deserialize)]
+struct Piece { #[serde(default)] n: u32, #[serde(default)] hold: u32 }
+async fn film_part(State(door): State<Door>, Path((key, what)): Path<(String, String)>, Query(Piece { n, hold }): Query<Piece>, body: Bytes) -> Response {
+    let Some(room) = room(&door, &key) else { return StatusCode::FORBIDDEN.into_response() };
+    match what.as_str() {
+        "part" => room.keep(n, body.to_vec()),
+        "picture" => if !room.picture(&body, hold).await { return StatusCode::GONE.into_response() },
+        _ => return StatusCode::NOT_FOUND.into_response(),
+    }
+    StatusCode::NO_CONTENT.into_response()
 }
 
 #[derive(Deserialize)]
@@ -306,6 +354,8 @@ fn router(door: Door) -> Router {
         .route("/ws", get(line))
         .route("/frame", get(frame_line))
         .route("/fs/{key}/{what}", post(files))
+        .route("/film/{key}/line", get(film_line))
+        .route("/film/{key}/{what}", post(film_part))
         .route("/mcp/{id}", post(ai_line))
         .route("/again", post(again))
         .layer(DefaultBodyLimit::max(256 << 20))

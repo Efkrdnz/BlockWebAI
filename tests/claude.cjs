@@ -85,6 +85,9 @@ async function turn(tools, text, count) {
 	}
 	if (!tools) {
 		seen({ look: text, count });
+		// The order of a film, and what it thinks of the film.
+		if (text.includes('gets a timelapse') || text.includes('has gone through your order')) return say({ type: 'result', is_error: false, result: `Here it is: ${existsSync(join(place, 'order.json')) ? readFileSync(join(place, 'order.json'), 'utf8') : JSON.stringify({ steps: [{ do: 'build', what: 'body' }], ending: {} })}` });
+		if (text.includes('This is your film')) return say({ type: 'result', is_error: false, result: '{"good": true}' });
 		// The first look at a shape finds something, every later one is content.
 		const picky = mood().picky && text.includes('This is the SHAPE') && !text.includes('Found in earlier rounds');
 		return say({ type: 'result', is_error: false, result: JSON.stringify(picky ? { good: false, found: [{ part: 'Blade', saw: 'The blade was too narrow.', does: 'Making it wider.', fix: 'Widen it by a third.' }] } : { good: true, found: [] }) });

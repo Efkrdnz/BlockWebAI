@@ -1,5 +1,6 @@
 // One model among all: a tile with a picture that sways, and one line that says where it stands.
 import { h, show } from './dom.js';
+import { filming } from './film.js';
 import { t } from './lang.js';
 import { open, photo, sprite } from './model.js';
 
@@ -26,6 +27,7 @@ export function words(job, state) {
 		return first ? t('state.waiting', { name: first.name }) : t('state.soon');
 	}
 	if (job.state === 'making') return t(job.live.checking && job.step < 4 ? 'state.comparing' : job.still && job.step === 3 ? 'making.hold' : `making.${STEPS[job.step]}`);
+	if (job.film && job.state === 'done') return filming(job.film);
 	return t(`state.${job.state}`);
 }
 export const spins = (job, state) => ['making', 'fixing'].includes(job.state) && !state.trouble && state.window;

@@ -189,6 +189,25 @@ pub struct Job {
     pub compare: Option<[u32; 2]>,
     pub about: String,
     pub problem: String,
+    /// Films of how it is built, oldest first.
+    pub reels: Vec<Reel>,
+    pub film_problem: String,
+}
+/// One finished film, in the folder films of its model.
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Reel {
+    pub file: String,
+    pub at: u64,
+    /// The version it shows.
+    pub n: u32,
+    pub seconds: f64,
+    pub tall: bool,
+    pub bytes: u64,
+    /// ai, or plain: worked out by the program from the parts alone.
+    pub by: String,
+    /// Drawn by the page instead of filmed from Blockbench's window.
+    pub own: bool,
 }
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

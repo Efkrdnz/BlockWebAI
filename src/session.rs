@@ -79,6 +79,9 @@ pub struct Session {
     /// An AI is at work on its own, see run.rs.
     pub running: AtomicBool,
     pub halt: Notify,
+    /// The film of it that is being made, see film.rs.
+    pub film: Mutex<Option<crate::film::Making>>,
+    pub film_halt: Notify,
     submitted: Mutex<Option<Submission>>,
     /// The model has been laid beside the picture since it last changed.
     matched: AtomicBool,
@@ -133,7 +136,7 @@ impl Session {
             app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
             host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
-            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
@@ -186,7 +189,7 @@ impl Session {
             "name": if job.name.is_empty() { if self.slot == "A" { data.name.clone() } else { format!("{} {}", data.name, self.slot) } } else { job.name.clone() },
             "queued": job.queued, "began": job.began, "ended": job.ended.max(newest_at(&versions)), "created": data.created, "quick": job.quick, "made": job.made, "still": job.made.still(),
             "parts": job.parts, "ready": job.ready, "busy": job.busy, "plan": job.plan, "lines": job.lines, "wish": job.wish, "changes": job.changes, "finished": job.finished || state == "done",
-            "shown": job.shown, "compare": job.compare, "about": job.about, "problem": job.problem,
+            "shown": job.shown, "compare": job.compare, "about": job.about, "problem": job.problem, "films": job.reels, "film": *self.film.lock().unwrap(), "filmProblem": job.film_problem, "folder": format!("/desk/{}/session-{}/films/", self.desk, self.slot),
             "log": work.log.iter().rev().take(if live.ai == "on" || self.running.load(SeqCst) { 30 } else { 0 }).collect::<Vec<_>>(),
             "live": live, "expert": self.expert.lock().unwrap().is_some(),
         })
@@ -336,6 +339,15 @@ impl Session {
     }
     pub fn version(&self, n: u32) -> Answer<String> {
         self.history.lock().unwrap().get(n).map(|(_, content)| content)
+    }
+    /// Which pieces stood in the saved states on the way to this version, oldest first: the order in which it really came about.
+    pub fn past(&self, n: u32) -> Vec<Vec<String>> {
+        let files: Vec<u32> = self.history.lock().unwrap().entries.iter().map(|entry| entry.n).filter(|one| *one <= n).collect();
+        let each = files.len().div_ceil(40).max(1);
+        files.iter().step_by(each).filter_map(|one| {
+            let model: Value = serde_json::from_str(&self.version(*one).ok()?).ok()?;
+            Some(model["elements"].as_array()?.iter().filter_map(|element| element["uuid"].as_str().map(str::to_string)).collect())
+        }).collect()
     }
     /// The number of the version that the user means.
     pub fn current(&self) -> Option<u32> {
@@ -736,6 +748,7 @@ impl Session {
 
     pub async fn close(&self) {
         self.halt.notify_waiters();
+        self.film_halt.notify_waiters();
         self.put_away().await;
         self.closed.store(true, SeqCst);
         self.stirred.notify_one();

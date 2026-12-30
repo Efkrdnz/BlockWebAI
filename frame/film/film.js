@@ -74,11 +74,11 @@ function portrait({ yaw, pitch = 12, wide = 700, high = 700, points, tint, label
 const written = (canvas) => canvas.toDataURL('image/jpeg', 0.86);
 
 const api = {
-	/** @param {{ devtools?: string, width: number, height: number, scale: number, bitrate: number, sink: string, tall: boolean }} set */
+	/** @param {{ devtools?: string, width: number, height: number, scale: number, sink: string, tall: boolean }} set */
 	async set(set) {
 		size = set;
 		films = !!set.devtools;
-		await ask('open', { devtools: set.devtools, here: location.href, width: set.width, height: set.height, scale: set.scale, rate: FPS, bitrate: set.bitrate, to: set.sink });
+		await ask('open', { devtools: set.devtools, here: location.href, width: set.width, height: set.height, scale: set.scale, rate: FPS, to: set.sink });
 		await wait(200);
 		stage = new Stage(set.tall);
 		resizeWindow();
@@ -164,11 +164,11 @@ const api = {
 		return written(sheet);
 	},
 	/** Films from one picture to another. */
-	async record({ from = 0, to = Infinity, part = 0 }) {
+	async record({ from = 0, to = Infinity, part = 0, bitrate }) {
 		const { laid } = stage, end = Math.min(to, laid.total);
 		stopped = false;
 		await begin();
-		const how = await ask('start');
+		const how = await ask('start', { bitrate });
 		let done = 0, said = 0;
 		const spent = {}, timed = async (name, work) => { const at = performance.now(), value = await work; spent[name] = (spent[name] ?? 0) + performance.now() - at; return value; };
 		for (const step of laid.film) {

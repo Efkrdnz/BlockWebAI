@@ -1,6 +1,6 @@
 // The film's camera and its developing room, in a worker of its own: takes a picture of the whole window through the
 // browser's own developer line, turns it into H.264 with the browser's own encoder, and hands the finished piece over.
-let line, encoder, size, fps, sink, bits;
+let line, encoder, size, fps, sink, bits = 4_000_000;
 let next = 1, count = 0, problem = null, page = null;
 const calls = new Map(), sizes = [], keys = [], pieces = [];
 let last = -1;
@@ -100,8 +100,8 @@ const spent = { shot: 0, read: 0, all: 0 };
 const later = (work) => (room = room.then(work));
 
 const does = {
-	async open({ devtools, here, width, height, scale, rate, bitrate, to }) {
-		(size = [width, height]), (fps = rate), (bits = bitrate), (sink = to);
+	async open({ devtools, here, width, height, scale, rate, to }) {
+		(size = [width, height]), (fps = rate), (sink = to);
 		if (devtools) {
 			await connect(devtools, here);
 			await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / scale), height: Math.round(height / scale), deviceScaleFactor: scale, mobile: false });
@@ -110,7 +110,8 @@ const does = {
 	async codec() {
 		return { codec: (await develop())?.codec ?? null };
 	},
-	async start() {
+	async start({ bitrate = bits }) {
+		bits = bitrate;
 		(count = 0), (last = -1), (about = null), (problem = null);
 		sizes.length = keys.length = pieces.length = 0;
 		const wish = await develop();

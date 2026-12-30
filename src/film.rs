@@ -12,8 +12,8 @@ const ORDER: &str = include_str!("film.md");
 const LENGTHS: [u32; 3] = [30, 60, 90];
 /// Pixels of the film for one of the page's own: Blockbench stays readable on a phone.
 const SCALE: f64 = 1.5;
-/// About as large as a film gets, so that it can be sent to somebody.
-const BITS: u32 = 26 * 8_000_000;
+/// Bits a second on average: fewer, and the plain ground behind the model shows stains of colour. A minute is 28 MB.
+const BITS: f64 = 3_700_000.0;
 /// Longer than any single picture on a slow computer.
 const PATIENCE: Duration = Duration::from_secs(180);
 
@@ -154,7 +154,7 @@ impl Stage {
         };
         let stage = Stage { room, frame, heard, key: key.clone(), app: app.clone(), _browser: browser };
         let to = if choice.own { format!("/film/{key}") } else { format!("http://a.localhost:{}/film/{key}", app.port) };
-        stage.ask("set", json!([{ "devtools": line, "width": width, "height": height, "scale": SCALE, "bitrate": (BITS / choice.length).min(8_000_000), "sink": to, "tall": choice.tall }])).await?;
+        stage.ask("set", json!([{ "devtools": line, "width": width, "height": height, "scale": SCALE, "sink": to, "tall": choice.tall }])).await?;
         Ok(stage)
     }
     async fn ask(&self, act: &str, args: Value) -> Answer {
@@ -315,10 +315,12 @@ async fn make(session: &Arc<Session>, n: u32, choice: &Choice) -> Answer<Reel> {
         second = None;
     }
     let cut = if second.is_some() { cut } else { total };
+    // Each half has the same number of different pictures, so each may take the same share of the file.
+    let bits = |frames: u64| if cut < total { (BITS * total as f64 / 2.0 / frames.max(1) as f64).clamp(1_500_000.0, 9_000_000.0) } else { BITS } as u64;
     let ends = if let Some(other) = &mut second {
-        let (first, last) = tokio::join!(stage.record(json!({ "to": cut, "part": 0 }), told(0)), other.record(json!({ "from": cut, "part": 1 }), told(1)));
+        let (first, last) = tokio::join!(stage.record(json!({ "to": cut, "part": 0, "bitrate": bits(cut) }), told(0)), other.record(json!({ "from": cut, "part": 1, "bitrate": bits(total - cut) }), told(1)));
         vec![first?, last?]
-    } else { vec![stage.record(json!({ "part": 0 }), told(0)).await?] };
+    } else { vec![stage.record(json!({ "part": 0, "bitrate": bits(total) }), told(0)).await?] };
     // The film ends with the finished model, or it is not shown.
     let differs: Vec<String> = ends.iter().flat_map(|end| end["differs"].as_array().cloned().unwrap_or_default()).filter_map(|item| item.as_str().map(str::to_string)).collect();
     if !differs.is_empty() {

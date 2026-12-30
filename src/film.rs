@@ -145,7 +145,7 @@ impl Stage {
             line = address.into();
             Some(browser)
         };
-        let arrived = timeout(Duration::from_secs(60), room.arrived.notified()).await;
+        let arrived = timeout(Duration::from_secs(150), room.arrived.notified()).await;
         let frame = room.frame.lock().unwrap().clone();
         let Some(frame) = frame.filter(|_| arrived.is_ok()) else {
             app.rooms.lock().unwrap().remove(&key);

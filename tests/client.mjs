@@ -7,17 +7,18 @@ export const opened = (home) => JSON.parse(readFileSync(join(home, '.program/run
 
 export class Client {
 	/** On this computer, the way a second start of the program gets in. */
-	static async local(home) {
+	static async local(home, look = false) {
 		const { port, secret } = opened(home);
 		const base = `http://127.0.0.1:${port}`;
 		const key = await (await fetch(`${base}/again`, { method: 'POST', headers: { authorization: `Bearer ${secret}` } })).text();
-		return Client.enter(base, '/api/enter', { key });
+		return Client.enter(base, '/api/enter', { key }, look);
 	}
-	static async enter(base, path, body) {
+	static async enter(base, path, body, look = false) {
 		const answer = await fetch(base + path, { method: 'POST', headers: { 'content-type': 'application/json', origin: base }, body: JSON.stringify(body) });
 		if (!answer.ok) throw new Error(await answer.text());
 		const client = new Client();
 		client.base = base;
+		client.look = look;
 		client.cookie = answer.headers.get('set-cookie').split(';')[0];
 		await client.dial();
 		return client;
@@ -26,7 +27,7 @@ export class Client {
 		this.waiting = new Map();
 		this.news = [];
 		this.next = 1;
-		this.socket = new WebSocket(`${this.base.replace('http', 'ws')}/ws`, { headers: { cookie: this.cookie, origin: this.base }, maxPayload: 2 ** 28 });
+		this.socket = new WebSocket(`${this.base.replace('http', 'ws')}/ws${this.look ? '?only=true' : ''}`, { headers: { cookie: this.cookie, origin: this.base }, maxPayload: 2 ** 28 });
 		return new Promise((resolve, reject) => {
 			this.socket.on('error', reject);
 			this.socket.on('message', (data) => {

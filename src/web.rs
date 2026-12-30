@@ -220,18 +220,24 @@ async fn ai_line(State(door): State<Door>, Path(id): Path<String>, headers: Head
     mcp::answer(&door.app, &session, &body).await
 }
 
-async fn line(State(door): State<Door>, Known(device): Known, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.max_message_size(64 << 20).max_frame_size(64 << 20).on_upgrade(move |socket| talk(door.app, device, socket))
+#[derive(Deserialize)]
+struct Looks {
+    /// Looks on only: no Blockbench is ever opened here.
+    #[serde(default)]
+    only: bool,
+}
+async fn line(State(door): State<Door>, Known(device): Known, Query(looks): Query<Looks>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.max_message_size(64 << 20).max_frame_size(64 << 20).on_upgrade(move |socket| talk(door.app, device, looks.only, socket))
 }
 const BEAT: std::time::Duration = std::time::Duration::from_secs(15);
 /// One window, from hello to goodbye.
-async fn talk(app: Arc<App>, device: Device, socket: WebSocket) {
+async fn talk(app: Arc<App>, device: Device, only_looks: bool, socket: WebSocket) {
     let page = App::page_name();
     let (mut to, mut from) = socket.split();
     let (out, mut outgoing) = mpsc::unbounded_channel::<String>();
     let end = Arc::new(Notify::new());
     let _ = out.send(json!({ "event": "hello", "data": { "page": page, "device": { "id": device.id, "name": device.name, "local": device.local, "type": device.types } } }).to_string());
-    app.clients.lock().unwrap().insert(page.clone(), Client { device: device.clone(), out: out.clone(), end: end.clone(), since: crate::util::now() });
+    app.clients.lock().unwrap().insert(page.clone(), Client { device: device.clone(), only_looks, out: out.clone(), end: end.clone(), since: crate::util::now() });
     let writer = tokio::spawn(async move {
         // A sign of life in both directions: a line can be dead without either end hearing of it.
         let mut beat = tokio::time::interval(BEAT);

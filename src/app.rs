@@ -41,6 +41,7 @@ pub struct Client {
     pub out: UnboundedSender<String>,
     pub end: Arc<Notify>,
     pub since: u64,
+    pub only_looks: bool,
 }
 pub struct Open {
     pub address: std::net::Ipv4Addr,
@@ -194,9 +195,9 @@ impl App {
     pub fn all(&self) -> Vec<Arc<Session>> {
         self.sessions.lock().unwrap().values().cloned().collect()
     }
-    /// The newest window on this computer.
+    /// The newest window on this computer that can hold a Blockbench.
     pub fn window(&self) -> Option<String> {
-        self.clients.lock().unwrap().iter().filter(|(_, client)| client.device.local).max_by_key(|(_, client)| client.since).map(|(page, _)| page.clone())
+        self.clients.lock().unwrap().iter().filter(|(_, client)| client.device.local && !client.only_looks).max_by_key(|(_, client)| client.since).map(|(page, _)| page.clone())
     }
     pub fn state(&self) -> Value {
         let jobs: Vec<Value> = self.all().iter().filter(|session| session.worth_showing()).filter_map(|session| {

@@ -31,7 +31,7 @@ for (const folder of ['Google/Chrome', 'Microsoft Edge']) { const place = join(h
 doubleClick();
 say(await until(() => existsSync(note)), 'a double click starts the program');
 say(null, 'running', programs().replaceAll('\n', ' | '));
-let me = await Client.local(home);
+let me = await Client.local(home, true);
 await wait(6000);
 picture('1-first-window');
 say(/--app=|Safari/.test(sh(`ps -axo args | grep -E -- '--app=http|MacOS/Safari' | grep -v grep`)), 'a browser opened by itself');
@@ -66,11 +66,12 @@ writeFileSync(join(bin, 'claude'), `#!/bin/sh\nSTANDIN='${seen}' exec '${process
 doubleClick();
 await until(() => existsSync(note));
 await wait(2000);
-me = await Client.local(home);
+me = await Client.local(home, true);
 say(await until(async () => (await now()).jobs.filter((job) => job.state === 'making').length === 2, 60000), 'opened again it goes on by itself: two at once, one waits', states());
 await wait(9000);
 picture('3-being-made');
-say(await until(async () => (await now()).jobs.length === 3 && state.jobs.every((job) => job.state === 'done'), 300000), 'all three are finished', states());
+say(!!await until(async () => (await now()).jobs.length === 3 && state.jobs.every((job) => job.state === 'done'), 240000), 'all three are finished', state.jobs.map((job) => `${job.state} ${job.problem ?? ''}`.trim()).join(', '));
+say(null, 'what the browser draws with', sh(`ps -axo args | grep -o 'use-angle=[a-z-]*' | sort | uniq -c`).replaceAll('\n', ', '));
 await wait(1500);
 picture('4-finished');
 const model = await (await me.get(`/api/model/${ids[0]}`)).json().catch(() => null);
@@ -84,11 +85,8 @@ writeFileSync(join(mod, 'build.gradle'), "plugins { id 'net.neoforged.moddev' ve
 const kept = await me.call('save', ids[1], { folder: mod }).catch((error) => ({ error: error.message }));
 say(kept.files?.length >= 3, 'the files for the game are in the mod', JSON.stringify(kept.files ?? kept));
 
-const count = () => sh(`osascript -e 'tell application "Google Chrome" to count windows'`);
-const before = count();
 doubleClick();
 await wait(4000);
-say(null, 'Chrome windows before and after a second double click', `${before} and ${count()}`);
 say(programs().split('\n').length === 1, 'still one program', programs().replaceAll('\n', ' | '));
 
 // The same page in Safari.
@@ -98,7 +96,7 @@ me.close();
 const { port, secret } = JSON.parse(readFileSync(note, 'utf8'));
 const key = await (await fetch(`http://127.0.0.1:${port}/again`, { method: 'POST', headers: { authorization: `Bearer ${secret}` } })).text();
 execFileSync('open', ['-a', 'Safari', `http://127.0.0.1:${port}/#k=${key}`]);
-me = await Client.local(home);
+me = await Client.local(home, true);
 await wait(5000);
 picture('5-safari');
 await me.call('change', ids[2], [{ part: 'Blade', bones: ['blade'], wish: 'Blade (bones: blade): make it longer', label: 'Blade: longer' }]);

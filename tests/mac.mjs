@@ -99,9 +99,10 @@ const film = async (name, choice, minutes) => {
 	await me.call('film', 'lantern.A', { length: 30, ending: true, ...choice });
 	await wait(20000);
 	picture(`film-${name}`);
-	const made = await until(async () => { const job = await lantern(); return !job.film && job; }, minutes * 60_000);
+	let last;
+	const made = await until(async () => { const job = await lantern(); last = job.film ?? last; return !job.film && job; }, minutes * 60_000);
 	const reel = made?.films?.length > before && made.films.at(-1);
-	say(!!reel, `a build video, ${name}`, reel ? `${reel.seconds} s, ${Math.round(reel.bytes / 1e6)} MB, by ${reel.by}, took ${Math.round((Date.now() - since) / 1000)} s` : JSON.stringify(made ? made.filmProblem : (await lantern()).film));
+	say(!!reel, `a build video, ${name}`, reel ? `${reel.seconds} s, ${Math.round(reel.bytes / 1e6)} MB, by ${reel.by}, took ${Math.round((Date.now() - since) / 1000)} s` : JSON.stringify({ problem: made?.filmProblem, last }));
 	if (!reel) return void (await me.call('filmStop', 'lantern.A'));
 	const file = join(shelf, 'session-A/films', reel.file), copy = join(out, `film-${name}.mp4`);
 	copyFileSync(file, copy);

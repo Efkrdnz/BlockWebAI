@@ -3,9 +3,26 @@
 const seen = (colour) => colour && colour !== 'transparent' && !/, 0\)$|\/ 0\)$/.test(colour);
 const px = (value) => Number.parseFloat(value) || 0;
 
-let sheet;
-/** @returns {Promise<ImageBitmap>} */
-export async function draw(stage, { width, height }) {
+let sheet, taken = 0;
+/**
+ * Now and then Safari loses the canvas it is asked to read, when the graphics are busy. A new one, a moment later, is fine.
+ * @returns {Promise<ImageBitmap>}
+ */
+export async function draw(stage, size) {
+	for (let go = 1; ; go++) {
+		try {
+			const picture = await once(stage, size);
+			taken++;
+			return picture;
+		} catch (error) {
+			sheet = null;
+			console.warn('[film] picture', taken, 'try', go, error);
+			if (go === 8) throw new Error(`${error?.message ?? error} (picture ${taken}, window ${innerWidth} x ${innerHeight})`);
+			await new Promise((resolve) => setTimeout(resolve, go * 250));
+		}
+	}
+}
+function once(stage, { width, height }) {
 	sheet ??= Object.assign(document.createElement('canvas'), { width, height });
 	const pen = sheet.getContext('2d'), scale = width / innerWidth;
 	pen.setTransform(scale, 0, 0, scale, 0, 0);

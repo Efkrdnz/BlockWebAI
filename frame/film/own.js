@@ -160,3 +160,33 @@ function lines(svg, pen, scale) {
 		pen.restore();
 	}
 }
+export async function probe(stage, { width, height }, say) {
+	const make = (options) => { const canvas = Object.assign(document.createElement('canvas'), { width, height }); return [canvas, canvas.getContext('2d', options)]; };
+	const attempt = async (name, work) => { const at = performance.now(); let end; try { end = `ok ${(await work()) ?? ''}`; } catch (error) { end = `NO ${error.message}`; } await say(`${name}: ${end} (${Math.round(performance.now() - at)} ms)`); };
+	const fill = (pen, less = {}) => {
+		const scale = width / innerWidth, before = pen.drawImage.bind(pen);
+		if (less.canvas || less.image) pen.drawImage = (node, ...rest) => { if (less.canvas && node instanceof HTMLCanvasElement) return; if (less.image && node instanceof HTMLImageElement) return; before(node, ...rest); };
+		if (less.text) pen.fillText = () => {};
+		if (less.lines) pen.stroke = () => {}, pen.fill = () => {};
+		if (less.clip) pen.clip = () => {};
+		pen.setTransform(scale, 0, 0, scale, 0, 0);
+		pen.fillStyle = '#123';
+		pen.fillRect(0, 0, innerWidth, innerHeight);
+		if (!less.render) stage.view.render();
+		paint(document.body, pen, { left: 0, top: 0, right: innerWidth, bottom: innerHeight }, scale);
+	};
+	await say(`window ${innerWidth} x ${innerHeight}, ${document.querySelectorAll('canvas').length} canvases: ${[...document.querySelectorAll('canvas')].map((c) => `${c.width}x${c.height}`).join(' ')}`);
+	await attempt('blank', async () => { const [c, pen] = make(); pen.fillRect(0, 0, 9, 9); await createImageBitmap(c); });
+	const all = { plain: {}, 'no canvases': { canvas: 1 }, 'no images': { image: 1 }, 'no text': { text: 1 }, 'no lines': { lines: 1 }, 'no clip': { clip: 1 }, 'no pictures': { canvas: 1, image: 1 } };
+	for (const [name, less] of Object.entries(all)) await attempt(name, async () => { const [c, pen] = make(); fill(pen, less); await createImageBitmap(c); });
+	for (const [name, less] of Object.entries(all)) await attempt(`read often, ${name}`, async () => { const [c, pen] = make({ willReadFrequently: true }); fill(pen, less); await createImageBitmap(c); });
+	for (const options of [undefined, { willReadFrequently: true }]) {
+		const n = options ? 'read often' : 'plain';
+		await attempt(`${n}, getImageData`, async () => { const [, pen] = make(options); fill(pen); const { data } = pen.getImageData(0, 0, width, height); return [data[0], data[1], data[2], data[3], data[(900 * width + 500) * 4]]; });
+		await attempt(`${n}, VideoFrame`, async () => { const [c, pen] = make(options); fill(pen); const frame = new VideoFrame(c, { timestamp: 0 }); const text = `${frame.format} ${frame.codedWidth}`; frame.close(); return text; });
+		await attempt(`${n}, toBlob`, async () => { const [c, pen] = make(options); fill(pen); return (await new Promise((done) => c.toBlob(done)))?.size; });
+		await attempt(`${n}, by way of another`, async () => { const [c, pen] = make(options); fill(pen); const [d, second] = make(options); second.drawImage(c, 0, 0); await createImageBitmap(d); });
+		await attempt(`${n}, a moment later`, async () => { const [c, pen] = make(options); fill(pen); await new Promise((done) => setTimeout(done, 500)); await createImageBitmap(c); });
+	}
+	await attempt('blank again', async () => { const [c, pen] = make(); pen.fillRect(0, 0, 9, 9); await createImageBitmap(c); });
+}

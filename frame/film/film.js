@@ -3,7 +3,7 @@
 import { check, digest, plain } from './order.js';
 import { FPS, Painter, budget, dice, most, plan } from './plan.js';
 import { eyes, flies } from './model.js';
-import { draw } from './own.js';
+import { draw, probe } from './own.js';
 import { GROUND, Stage, settled } from './stage.js';
 
 const params = new URLSearchParams(location.search);
@@ -191,6 +191,7 @@ const api = {
 		const differs = end >= laid.total ? stage.differs() : [];
 		return { ...(await ask('end', { part })), ...how, differs, spent };
 	},
+	probe: async (say) => { await begin(); await stage.step(stage.laid.film[0], stage.laid.film[0].st[0]); await probe(stage, size, say); },
 	codec: async () => (await ask('codec')).codec,
 	stop() { stopped = true; },
 };

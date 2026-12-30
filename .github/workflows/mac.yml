@@ -16,9 +16,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build:
+  probe:
     runs-on: ${{ inputs.image }}
-    timeout-minutes: 40
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -29,59 +29,4 @@ jobs:
           cache: npm
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
-      - uses: actions/cache@v4
-        with:
-          path: |
-            ~/.cargo/registry
-            target
-          key: mac-${{ hashFiles('Cargo.lock') }}
-      - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
-        env:
-          MACOSX_DEPLOYMENT_TARGET: '11.0'
-      - run: node tools/mac.mjs out target/aarch64-apple-darwin/release/blockwebai target/x86_64-apple-darwin/release/blockwebai
-      - uses: actions/upload-artifact@v4
-        with:
-          name: BlockWebAI-mac
-          path: out/BlockWebAI-mac.zip
-          retention-days: 7
-
-  open:
-    needs: build
-    strategy:
-      fail-fast: false
-      matrix:
-        system: [macos-latest, macos-15-intel]
-    runs-on: ${{ matrix.system }}
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - uses: actions/download-artifact@v4
-        with:
-          name: BlockWebAI-mac
-          path: in
-      - run: ditto -x -k in/BlockWebAI-mac.zip in
-      - name: The tests of the program
-        run: npm test
-        env:
-          BLOCKWEBAI_BIN: in/BlockWebAI.app/Contents/MacOS/blockwebai
-      # In a folder that only the shell knows, as with nvm.
-      - run: |
-          npm install --prefix "$HOME/tools" -g @anthropic-ai/claude-code @openai/codex
-          echo "export PATH=\"$HOME/tools/bin:$(dirname "$(command -v node)"):\$PATH\"" >> "$HOME/.zshrc"
-          cp "$HOME/.zshrc" "$HOME/.bash_profile"
-      - name: As a person would
-        run: node tests/mac.mjs in/BlockWebAI.app seen
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: seen-${{ matrix.system }}
-          path: seen
-          retention-days: 7
+      - run: node tests/probe.mjs Safari

@@ -55,7 +55,7 @@ export function digest(model, past = {}) {
 	const still = model.clips.map((clip) => `${clip.name} (${round(clip.length, 100)} s, ${clip.loop === 'loop' ? 'runs in a loop' : 'plays once'}; moves ${clip.bones.slice(0, 12).map((bone) => bone.name).join(', ')}${clip.bones.length > 12 ? ` and ${clip.bones.length - 12} more` : ''})`);
 	const next = neighbours(model.pieces), { island, sizes } = islands(next, model.pieces.map(() => true));
 	const main = sizes.indexOf(Math.max(...sizes)), apart = new Set(model.pieces.filter((piece) => island[piece.n] !== main).map((piece) => piece.bone?.name ?? piece.name));
-	return `${text.slice(0, 40000)}\n\nMovement: ${still.join('; ') || 'none'}${apart.size ? `\nNot touching the rest, also in the finished model: ${[...apart].slice(0, 30).join(', ')}` : ''}${model.flying?.size ? `\nSeen only while it moves, at rest they are scaled to nothing: ${[...model.flying].slice(0, 40).join(', ')}` : ''}`;
+	return `${text.slice(0, 40000)}${model.textures.length ? '' : '\n\nIt has no texture yet: leave the painting out.'}\n\nMovement: ${still.join('; ') || 'none'}${apart.size ? `\nNot touching the rest, also in the finished model: ${[...apart].slice(0, 30).join(', ')}` : ''}${model.flying?.size ? `\nSeen only while it moves, at rest they are scaled to nothing: ${[...model.flying].slice(0, 40).join(', ')}` : ''}`;
 }
 
 // ---- what comes back
@@ -274,7 +274,7 @@ export function check(model, answer, aspect = 1.4, most = Infinity) {
 	}
 	out.push({ do: 'paper' });
 	for (const step of colour) walk(step, true);
-	const bare = model.pieces.filter((piece) => !painted.has(piece.n));
+	const bare = model.textures.length ? model.pieces.filter((piece) => !painted.has(piece.n)) : [];
 	if (bare.length) {
 		if (paints < 0) problems.push('Nothing is painted. After the shape comes the painting, part by part.');
 		else problems.push(`${bare.length} pieces are never painted: ${names(bare)}.`);

@@ -71,14 +71,14 @@ export function plan(model, order, options) {
 }
 function lay(model, order, options, trim) {
 	const { aspect } = options, chance = dice(options.seed ?? model.name);
-	const time = budget(options.length, { clips: model.clips.length > 0, ending: options.ending });
+	const time = budget(options.length, { clips: model.clips.length > 0, ending: options.ending }), bare = !options.paper.sheets.length;
 	time.shape *= trim.shape;
 	// Nobody watches a face being painted for long.
 	time.paint = Math.min(time.paint, (model.pieces.length * 26 + 90) / FPS) * trim.paint;
 	const at = order.steps.findIndex((step) => step.do === 'paper');
 	const list = [
 		...share(order.steps.slice(0, at).map(weigh), time.shape * FPS),
-		...share(order.steps.slice(at).map(weigh), time.paint * FPS),
+		...(bare ? [] : share(order.steps.slice(at).map(weigh), time.paint * FPS)),
 	];
 	const film = [], open = new Set(), wrong = new Map(), painter = new Painter(options.paper, chance);
 	let mode = 'edit', bone = null, hidden = new Set();
@@ -179,8 +179,8 @@ function lay(model, order, options, trim) {
 			strokes.forEach((stroke, i) => push('paint', { ...stroke, bone: i ? null : step.pieces[0].bone?.order ?? null, near: i === strokes.length - 1 ? places : null }, stroke.st));
 		}
 	}
-	painter.rest();
-	push('dry', {}, hold(8));
+	if (bare) push('rest', {}, hold(1));
+	else push('dry', {}, hold(8));
 
 	// ---- movement, in real time
 	const loop = model.clips.find((clip) => clip.name === order.ending.loop) ?? model.clips.find((clip) => clip.loop === 'loop') ?? null;
@@ -401,8 +401,6 @@ export class Painter {
 		}
 		return out;
 	}
-	/** What no face shows is brought in unseen, so that the sheet is the finished one. */
-	rest() {}
 	ink() { return this.runs; }
 }
 function median(list) {

@@ -81,7 +81,7 @@ pub fn serve(what: &str, path: &str, to: Option<&str>, body: Bytes, roots: &[Pat
 /// A picture or a version for the page, by its plain address below the folder of all desks.
 pub fn below(folder: &Path, address: &str) -> Answer<PathBuf> {
     let parts: Vec<&str> = address.split('/').collect();
-    let known = matches!(parts[..], [_, "refs", _] | [_, _, "history", _]) && parts.iter().all(|part| crate::store::plain_name(part));
+    let known = matches!(parts[..], [_, "refs", _] | [_, _, "history" | "films", _]) && parts.iter().all(|part| crate::store::plain_name(part));
     if known { Ok(parts.iter().fold(folder.into(), |path: PathBuf, part| path.join(part))) } else { Err(t("error.noFile")) }
 }
 

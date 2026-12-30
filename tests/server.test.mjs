@@ -25,7 +25,7 @@ const nowhere = join(home, 'nowhere');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
-const launch = (...args) => spawn(RUN[0] ?? BIN, [...RUN.slice(1), ...(RUN.length ? [BIN] : []), ...args], { env: { ...process.env, ...(RUN.length || windows ? {} : { PATH: bin, HOME: nowhere }), STANDIN: join(home, 'standin'), BLOCKWEBAI_HOME: RUN.length ? `Z:${home}` : home, BLOCKWEBAI_STAY: '1' }, stdio: ['pipe', 'pipe', 'inherit'] });
+const launch = (...args) => spawn(RUN[0] ?? BIN, [...RUN.slice(1), ...(RUN.length ? [BIN] : []), ...args], { env: { ...process.env, ...(RUN.length || windows ? {} : { PATH: bin, HOME: nowhere }), STANDIN: join(home, 'standin'), BLOCKWEBAI_HOME: RUN.length ? `Z:${home}` : home, BLOCKWEBAI_STAY: '1', BLOCKWEBAI_BROWSER: join(bin, 'browser') }, stdio: ['pipe', 'pipe', 'inherit'] });
 const firstLine = (child) => new Promise((resolve, reject) => {
 	const lines = createInterface({ input: child.stdout });
 	lines.once('line', resolve);
@@ -166,6 +166,8 @@ before(async () => {
 		symlinkSync(process.execPath, join(bin, 'node'));
 		symlinkSync('/usr/bin/env', join(bin, 'env'));
 		install();
+		copyFileSync(join(root, 'tests/browser.cjs'), join(bin, 'browser'));
+		chmodSync(join(bin, 'browser'), 0o755);
 	}
 	port = await new Promise((resolve) => {
 		const server = createServer().listen(0, '127.0.0.1', () => {
@@ -368,6 +370,65 @@ test('whoever wants to be asked on the way is asked', { skip: windows || RUN.len
 	await me.call('remove', id);
 	assert.equal(await job(id), undefined);
 	assert.ok(readdirSync(join(home, 'removed')).some((name) => name.startsWith('a-lantern')));
+});
+
+const filmed = () => readFileSync(join(home, 'standin/filmed.jsonl'), 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+const reels = (id, n) => me.until(({ jobs }) => { const { film, films } = jobs.find((one) => one.id === id); return !film && films.length === n; }, `${n} films`).then(() => job(id));
+test('one press films how a finished model is built, out of sight', { skip: windows || RUN.length > 0 }, async () => {
+	mood({});
+	const [id] = ids;
+	assert.equal((await me.call('state')).films, true, 'there is a browser that can be filmed');
+	me.news = [];
+	await me.call('film', id, { tall: false, length: 30, ending: true, own: false, fresh: false });
+	assert.equal((await job(id)).film.choice.length, 30);
+	const { films, filmProblem, folder } = await reels(id, 1);
+	const [reel] = films;
+	assert.deepEqual([reel.seconds, reel.tall, reel.by, filmProblem], [2, false, 'ai', '']);
+	assert.ok(me.news.some(({ event, data }) => event === 'attention' && data.what === 'filmed'));
+	const { args, folder: profile } = filmed()[0], acts = filmed().filter(({ act }) => act).map(({ act }) => act);
+	assert.ok(args.includes('--headless=new') && args.includes(`--remote-allow-origins=http://a.localhost:${port}`));
+	assert.ok(acts.indexOf('check') < acts.indexOf('board') && acts.indexOf('board') < acts.indexOf('record'), acts.join());
+	const asked = seen().filter(({ look }) => look?.includes('gets a timelapse') || look?.includes('hangs in the air for too long') || look?.includes('This is your film'));
+	assert.equal(asked.length, 3, 'asked, told what was wrong, shown the film');
+	assert.ok(!/\{(length|steps|shape|paint|most|about|model)\}/.test(asked[0].look), 'no blank is left open');
+	for (let i = 0; i < 40 && existsSync(profile); i++) await wait(100);
+	assert.ok(!existsSync(profile), 'its folder is gone');
+
+	// As players ask for it, Safari above all.
+	const whole = await me.get(folder + reel.file), film = Buffer.from(await whole.arrayBuffer());
+	assert.deepEqual([whole.status, whole.headers.get('content-type'), film.subarray(4, 8).toString(), film.length], [200, 'video/mp4', 'ftyp', reel.bytes]);
+	const first = await me.get(folder + reel.file, { headers: { range: 'bytes=0-1' } });
+	assert.deepEqual([first.status, first.headers.get('content-range'), (await first.arrayBuffer()).byteLength], [206, `bytes 0-1/${film.length}`, 2]);
+	assert.equal((await me.get(folder + reel.file, { headers: { range: `bytes=${film.length}-` } })).status, 416);
+	assert.deepEqual(Buffer.from(await (await me.get(folder + reel.file, { headers: { range: 'bytes=-9' } })).arrayBuffer()), film.subarray(-9));
+	assert.equal((await raw(folder + reel.file)).status, 401);
+	assert.equal((await raw('/film/wrong/part', { method: 'POST', headers: { origin: base }, body: 'x' })).status, 403);
+});
+test('a second film uses the same order, waits its turn, can be called off and removed', { skip: windows || RUN.length > 0 }, async () => {
+	const [id, other] = ids;
+	const asked = () => seen().filter(({ look }) => look?.includes('gets a timelapse')).length, before = asked();
+	await me.call('film', id, { tall: true, length: 30, ending: false });
+	const { films, folder } = await reels(id, 2);
+	assert.deepEqual([films[1].tall, asked()], [true, before]);
+	assert.deepEqual((await me.call('state')).settings.film, { tall: true, length: 30, ending: false, own: false, fresh: false }, 'the choice is remembered');
+	mood({ slow: 1500 });
+	await me.call('film', id, { length: 30 });
+	await me.call('film', other, { length: 30 });
+	await me.until(({ jobs }) => jobs.find((one) => one.id === id).film?.phase === 'filming', 'it films');
+	assert.equal((await job(other)).film.phase, 'waiting');
+	await me.call('filmStop', id);
+	await me.until(({ jobs }) => !jobs.find((one) => one.id === id).film && jobs.find((one) => one.id === other).film?.phase !== 'waiting', 'the next one begins');
+	assert.equal((await job(id)).films.length, 2);
+	await me.call('filmStop', other);
+	await me.until(({ jobs }) => jobs.every(({ film }) => !film), 'nothing films');
+	mood({ differs: true });
+	await me.call('film', id, { length: 30 });
+	await me.until(({ jobs }) => jobs.find((one) => one.id === id).filmProblem, 'the fault is told');
+	assert.deepEqual([(await job(id)).filmProblem, (await job(id)).films.length], ['@film.differs', 2], 'a film that does not end with the model is thrown away');
+	mood({});
+	await me.call('filmRemove', id, films[0].file);
+	assert.equal((await job(id)).films.length, 1);
+	assert.equal((await me.get(folder + films[0].file)).status, 404);
 });
 
 let ai, own, door;

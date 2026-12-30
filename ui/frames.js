@@ -5,7 +5,7 @@ import { line } from './net.js';
 
 const layer = h('.benches', { 'aria-hidden': 'true' });
 document.body.prepend(layer);
-/** @type {Map<string, { frame: HTMLIFrameElement, origin: string, key: string | null }>} */
+/** @type {Map<string, { frame: HTMLIFrameElement, origin: string, key: string | null, style?: object }>} */
 const open = new Map();
 let front = null;
 /** The latest wish for each. */
@@ -29,6 +29,16 @@ export async function host({ id, letter, key }) {
 	if (!draws3d()) return quietly(line.call('opened', id, '@view.no3d'));
 	const frame = h('iframe', { title: t('expert.frame'), src: `${origin}/bb/index.html?s=${encodeURIComponent(id)}&l=${language()}`, allow: 'clipboard-read; clipboard-write; fullscreen' });
 	open.set(id, { frame, origin, key });
+	layer.append(frame);
+	place();
+}
+/** A Blockbench that builds a model for its video, where no other browser can do it unseen. */
+export async function film({ key, width, height }) {
+	const turn = (wanted[key] = {});
+	const origin = await originOf('h');
+	if (wanted[key] !== turn) return;
+	const frame = h('iframe', { title: t('film.name'), src: `${origin}/bb/index.html?film=${key}&l=${language()}` });
+	open.set(key, { frame, origin, key: null, style: { width: `${width}px`, height: `${height}px` } });
 	layer.append(frame);
 	place();
 }
@@ -61,11 +71,12 @@ export function bring(id, node) {
 }
 export const here = (id) => open.has(id);
 function place() {
-	for (const [id, { frame }] of open) {
+	for (const [id, { frame, style }] of open) {
 		const forward = front?.id === id && front.node.isConnected;
 		frame.classList.toggle('front', forward);
 		if (!forward) {
 			frame.removeAttribute('style');
+			Object.assign(frame.style, style);
 			continue;
 		}
 		const box = front.node.getBoundingClientRect();

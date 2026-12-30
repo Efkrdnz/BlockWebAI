@@ -36,9 +36,8 @@ impl Frame {
     }
 }
 
-pub async fn serve(app: Arc<App>, socket: WebSocket, key: String) {
-    let session = app.sessions.lock().unwrap().values().find(|session| session.hosting(&key)).cloned();
-    let Some(session) = session else { return };
+/// Runs one line until it ends. `arrive` gets the frame at once, `news` what the page tells by itself, in its order.
+pub async fn run(socket: WebSocket, arrive: impl FnOnce(&Arc<Frame>), news: mpsc::UnboundedSender<(String, Value)>) -> Arc<Frame> {
     let (mut to, mut from) = socket.split();
     let (out, mut outgoing) = mpsc::unbounded_channel::<String>();
     let frame = Arc::new(Frame { out, waiting: Mutex::default(), next: AtomicU64::new(1), end: Notify::new() });
@@ -48,18 +47,7 @@ pub async fn serve(app: Arc<App>, socket: WebSocket, key: String) {
         }
         let _ = to.close().await;
     });
-    let arrival = tokio::spawn({
-        let (session, frame): (Arc<Session>, _) = (session.clone(), frame.clone());
-        async move {
-            if let Err(problem) = session.arrived(&key, &frame).await { eprintln!("[blockbench {}] {problem}", session.id) }
-        }
-    });
-    // One after another, in the order it happened. Not in the loop below, which has to bring the answers it waits for.
-    let (news, mut heard) = mpsc::unbounded_channel::<(String, Value)>();
-    let listener = tokio::spawn({
-        let session = session.clone();
-        async move { while let Some((event, data)) = heard.recv().await { session.heard(&event, data).await } }
-    });
+    arrive(&frame);
     loop {
         let message = tokio::select! {
             message = from.next() => message,
@@ -82,9 +70,28 @@ pub async fn serve(app: Arc<App>, socket: WebSocket, key: String) {
             let _ = news.send((event, message["data"].take()));
         }
     }
-    arrival.abort();
+    writer.abort();
+    frame
+}
+
+pub async fn serve(app: Arc<App>, socket: WebSocket, key: String) {
+    let session = app.sessions.lock().unwrap().values().find(|session| session.hosting(&key)).cloned();
+    let Some(session) = session else { return };
+    // One after another, in the order it happened. Not where the answers come in, which has to bring what it waits for.
+    let (news, mut heard) = mpsc::unbounded_channel::<(String, Value)>();
+    let listener = tokio::spawn({
+        let session = session.clone();
+        async move { while let Some((event, data)) = heard.recv().await { session.heard(&event, data).await } }
+    });
+    let mut arrival = None;
+    let frame = run(socket, |frame| {
+        let (session, frame): (Arc<Session>, _) = (session.clone(), frame.clone());
+        arrival = Some(tokio::spawn(async move {
+            if let Err(problem) = session.arrived(&key, &frame).await { eprintln!("[blockbench {}] {problem}", session.id) }
+        }));
+    }, news).await;
+    if let Some(arrival) = arrival { arrival.abort() }
     listener.abort();
     session.lost(Some(&frame));
     frame.waiting.lock().unwrap().clear();
-    writer.abort();
 }

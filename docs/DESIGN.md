@@ -11,8 +11,8 @@ Claude Code, for a second look ───────► the line of models,  ├
                                         pairing              └─ one more for each model being made
 ```
 
-- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` the conversation with Claude Code, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `mac.rs` what is different on a Mac.
-- `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP.
+- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` the conversation with Claude Code, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `film.rs` the video of how a model is built, `mp4.rs` the file it becomes, `mac.rs` what is different on a Mac.
+- `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP. `film/` is the same page when it films.
 - `ui/`: the interface, plain JavaScript without a framework.
 - `lang/`: every text that a person reads, one file per language.
 - `tools/build.mjs`: builds the web version of Blockbench and the engine from source into `dist/`. `build.rs` puts that into the program. `tools/mac.mjs` packs the Mac app.
@@ -31,6 +31,20 @@ What stops all of it is the same for all models (Claude Code missing, too old, n
 **A tool that never comes back.** If Blockbench doesn't answer for a minute after a call has failed, it is started anew with the model as last saved, and the AI is told what happened.
 
 **What it becomes is part of the model.** Kind, GeckoLib or plain Java, and version are chosen before it starts, with the last choice as the default. A finished model is not converted, because plain Java allows one axis and steps of 22.5 degrees: it is made anew beside the old one.
+
+## The build video
+
+One press on a finished model gives a timelapse of how it is built, filmed from Blockbench's own window. It is a replay: the finished model is taken apart in thought and built once more. Nothing shows a hand or claims there was one.
+
+1. **The order** comes from the AI, in a conversation of its own (`src/film.md`): rough blocks first, then part by part, now and then a part that is set right afterwards, where the view stands, what is painted when. It reads every part by name and place and sees the model from three sides.
+2. **The check** (`frame/film/order.js`) carries the order out in thought: every part built and painted once, no rough block left, nothing hanging in the air for long, nothing built where nobody sees it, not more steps than one can follow. What is wrong goes back to the AI. Then it sees twenty moments of its film and may improve it once. If there is no answer, the parts themselves give a simpler order.
+3. **The plan** (`plan.js`) shares the seconds out and says for each of the 60 pictures a second what has changed. While work is sped up the view jumps, as in any sped-up recording, and never glides. The same order fits 30, 60 and 90 seconds, wide and tall.
+4. **The stage** (`stage.js`) does it with Blockbench's own objects, tools and panels. At the end the model is compared with the finished one, part by part. If anything differs, there is no video.
+5. **The camera** (`camera.js`): the program starts the Chrome, Edge or Brave of this computer unseen, with an empty profile that is deleted afterwards, and takes a picture of the window for each moment through the browser's own developer line. Only our page may use that line. The browser's own encoder (WebCodecs) turns the pictures into H.264, `mp4.rs` writes the file. So no ffmpeg is needed and none is shipped. With room for it, two browsers film half of it each.
+
+Where there is no such browser (only Firefox, say), the page in the open window does the same work and paints Blockbench's window over again by itself (`own.js`). It looks nearly the same. That window has to stay open meanwhile. Safari is left out: it refuses to read back the painted window (seen on GitHub's Mac, December 2026), so there the app says that it needs one of the others.
+
+One video is made at a time. The order is kept with the version of the model, so another shape or a similar length costs no new question to the AI.
 
 ## Decisions
 

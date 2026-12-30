@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 900" width="900" height="900">
+<defs>
+<linearGradient id="wood" x1="0" x2="1"><stop offset="0" stop-color="#8a5a34"/><stop offset=".35" stop-color="#6b4022"/><stop offset="1" stop-color="#331b0d"/></linearGradient>
+<linearGradient id="brass" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffe9a0"/><stop offset=".4" stop-color="#c98f2e"/><stop offset="1" stop-color="#5f3a10"/></linearGradient>
+<radialGradient id="honey" cx=".4" cy=".35" r=".8"><stop offset="0" stop-color="#fff0a0"/><stop offset=".35" stop-color="#ffb524"/><stop offset=".8" stop-color="#d96a06"/><stop offset="1" stop-color="#8a3a02"/></radialGradient>
+<linearGradient id="dark" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5a3a22"/><stop offset="1" stop-color="#24130a"/></linearGradient>
+</defs>
+<rect width="900" height="900" fill="#fff"/>
+<g transform="rotate(38 450 450)">
+<path d="M430 300 L470 300 L474 800 L426 800Z" fill="url(#wood)" stroke="#1f0f06" stroke-width="4"/>
+<g stroke="#e0b060" stroke-width="9" stroke-linecap="round"><path d="M426 640l48 22M426 664l48 22M426 688l48 22M426 712l48 22M426 736l48 22"/></g>
+<path d="M412 796h76l10 26-18 34-30 26-30-26-18-34z" fill="url(#brass)" stroke="#3a2208" stroke-width="4"/>
+<circle cx="450" cy="832" r="15" fill="url(#honey)" stroke="#3a2208" stroke-width="3"/>
+<path d="M418 400l64 0 8 46-20 26h-40l-20-26z" fill="url(#brass)" stroke="#3a2208" stroke-width="4"/>
+<!-- head: a block of comb between two brass collars -->
+<path d="M290 150h320l26 40v160l-26 40H290l-26-40V190z" fill="url(#dark)" stroke="#170b04" stroke-width="5"/>
+<g fill="url(#honey)" stroke="#5a2a04" stroke-width="6">
+<path id="h" d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(376 214)"/>
+<path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(450 214)"/><path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(524 214)"/>
+<path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(413 279)"/><path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(487 279)"/>
+<path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(376 344)"/><path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(450 344)"/><path d="M0-38l33 19v38l-33 19-33-19v-38z" transform="translate(524 344)"/>
+</g>
+<path d="M226 168l66-34 34 26v220l-34 26-66-34-18-40V208z" fill="url(#brass)" stroke="#3a2208" stroke-width="5"/>
+<path d="M674 168l-66-34-34 26v220l34 26 66-34 18-40V208z" fill="url(#brass)" stroke="#3a2208" stroke-width="5"/>
+<path d="M240 190l40-22v204l-40-22zM660 190l-40-22v204l40-22z" fill="#fff" opacity=".22"/>
+<path d="M208 230l-44 40 44 40zM692 230l44 40-44 40z" fill="url(#brass)" stroke="#3a2208" stroke-width="5"/>
+<path d="M440 148l-20-54 30-40 30 40-20 54z" fill="url(#brass)" stroke="#3a2208" stroke-width="5"/>
+<!-- honey runs down -->
+<path d="M330 380c0 30 4 56 14 78 10 20 26 10 24-14-2-24 0-44 6-64zM556 380c-2 22-2 40 2 58 6 20 22 16 22-4 0-20 2-36 8-54z" fill="url(#honey)" stroke="#8a3a02" stroke-width="4"/>
+</g></svg>

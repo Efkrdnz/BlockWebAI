@@ -158,7 +158,7 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
 /// The first message of a conversation, or the one with which it goes on after a break.
 fn opening(session: &Session, again: bool) -> String {
     let (stage, finished, changes) = session.work(|work| (work.stage.clone(), work.job.finished, work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>().join("\n"))).unwrap_or_default();
-    if finished { return format!("The model in Blockbench is finished, and the user wants it changed:\n{changes}\nRead desk_task, look at the model (bb_context, bb_look), change exactly this so that the user sees it at first glance, and keep everything else as it is, texture and movement included. Then desk_submit with stage change.") }
+    if finished { return format!("The model in Blockbench is finished, and the user wants it changed:\n{changes}\nRead desk_task, look at the model (bb_context, bb_look), change exactly this so that the user sees it at first glance, and keep everything else as it is, texture and movement included. A little thicker or thinner: bb_edit with inflate, which keeps the paint (size would stretch it). Clearly thicker, longer or smoother: work out the part's cubes anew in desk_script from model.cubes, with tips as sharp and curves as smooth as before, set box_uv false for them, pack, and paint that part again, cleaner than it was if it was speckled. Move neighbours of the same part a little where they would run into each other. Then desk_submit with stage change.") }
     if !changes.is_empty() { return format!("The user has looked at the {stage} and wants it changed:\n{changes}\nChange this, keep the rest, and hand the {stage} in again.") }
     if again { return format!("Go on where you were: the {stage}. desk_task says where everything stands, bb_context what is in Blockbench.") }
     ai::START.into()
@@ -262,6 +262,11 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         content.extend_from_slice(before);
         content.push(words("THE MODEL NOW, from the same sides:"));
         content.extend(sides(session, &[0, 35, 180]).await);
+        content.push(words("CLOSE-UPS at an angle: three pieces of it before, then the same three now:"));
+        for picture in [before.get(1).cloned(), sides(session, &[35]).await.pop()].into_iter().flatten() {
+            let png = picture["source"]["data"].as_str().and_then(|data| from_url(&format!("data:image/png;base64,{data}"))).unwrap_or_default();
+            content.extend(pieces(&png).iter().map(|piece| self::picture(piece)));
+        }
     } else {
         // The engine turns the picture upright and lays both on one scale. Without a picture it has nothing to say.
         if !refs.is_empty() && let Ok(result) = session.tool("bb_match", json!({})).await && result["isError"] != true {
@@ -291,7 +296,7 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         "shape" => "This is the SHAPE, shown as plain clay: say nothing about colour or texture. Judge, in this order: does the outline agree with the picture, part by part (width, length, direction, where it is widest, missing hooks, points, claws)? Is the outline made well: smooth curves out of long turned cubes, or a staircase of little ones? claws that taper in one bend, or finger joints and crumbs? (A point ends in a cube about 0.35 wide: that is as sharp as cubes get, and small shoulders on the way to it are fine.) Is there real depth: a blade thick in the middle and thin at the edge, a round grip, a guard that wraps around, or flat plates stacked on each other? Loose bits, holes, parts that hang in the air?",
         "texture" => "This is the TEXTURE. The shape is settled. Judge: do colours, contrast and materials agree with the picture? Does ONE drawing run on over all the cubes of a surface, or does every cube have its own frame, gradient or pattern, so that it looks chopped into blocks? Do veins, scales and cracks go on across the borders? Is there noise without meaning, blur, flat unpainted areas, a wrong side? Thin lines are meant to be thin: one or two texture pixels, broken only where the picture breaks them. Does what shines in the picture shine here?",
         "animation" => "This is the FINISHED model with its movement (the last pictures are moments of it). Judge it as a whole beside the picture, the way a customer would on receiving it: anything that is still plainly wrong in shape, texture or movement: parts that come apart or cut through each other while moving, movement that is too large, jerky or pointless, light or lightning that covers what it should decorate. Small movement is right for a weapon or a tool: as long as something is alive, do not ask for more. Settled matters of taste stay settled.",
-        _ => "This is a CHANGE to a finished model. Judge only: is each wish done, clearly enough to be seen at first glance? Has anything else been damaged or altered?",
+        _ => "This is a CHANGE to a finished model. The wish counts more than the picture. Judge only: is each wish done, clearly enough to be seen at first glance? Are the changed parts as well made as the rest: points still sharp, curves smooth, paint clean? Has anything else been damaged or altered?",
     };
     content.push(words(format!(r#"You are the art director of a studio that makes Minecraft models, and you see this piece for the first time. It is built from cubes, up to about 300 of them, turned freely, with pixel textures: do not ask for what cubes cannot do.
 {}

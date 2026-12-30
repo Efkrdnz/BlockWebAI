@@ -464,5 +464,6 @@
 	"help.update.waiting": "Güncelleniyor",
 	"help.update.done": "Claude Code güncel.",
 	"help.update.failed": "Güncelleme tamamlanmadı.",
+	"view.no3d": "Bu tarayıcı şu an 3B çizemiyor. Pencereyi kapatıp yeniden aç. Sürerse tarayıcı ayarlarından grafik hızlandırmayı aç.",
 	"problem.nothing": "Hiçbir şey değişmedi. Başka türlü söyle ya da daha büyük bir değişiklik seç."
 }

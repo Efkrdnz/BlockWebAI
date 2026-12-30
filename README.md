@@ -1,29 +1,33 @@
 # BlockWebAI
 
-Blockbench, your references and your AI sessions on one page. A single small Rust program runs on your computer, and the interface opens in the browser. No Electron, no Node.
+Drop pictures, get Minecraft models. Each picture becomes its own model: shaped, painted, animated, compared with your picture and repaired, without a word from you. Blockbench and the AI work out of sight in one small Rust program. No Electron, no Node.
 
-![The results of two AIs side by side](docs/compare.png)
+![Models with their pictures](docs/models.png)
 
 ## What it does
 
-- **Reference desk:** drop in a picture, a sprite or a 3D file, mark the important part with a box and write a note next to it. The AI sees your marks and notes.
-- **Parallel sessions:** up to three AIs, each in its own Blockbench. They can't touch each other's models. Each gets the modelling guide of Blockbench-MCP in its own folder, and your own settings stay as they are.
-- **Approval and history:** you approve the shape, the texture and the animation in turn. Every version is kept, and you can go back to it.
-- **Motion:** press **Play** to see a clip or an animated texture at any time, also on the phone and side by side. An animation handed in for approval starts by itself.
-- **Compare:** the results turn together, side by side, and you pick one.
-- **Phone and tablet:** they pair with a code on the same Wi-Fi. You can turn the model, approve, write to the AI, and even open Blockbench there.
+- **Several at once.** Drop ten pictures: two are made at the same time (more if you want), the rest wait in line. A sprite, a 3D file or a sentence works too.
+- **It checks itself.** After every step a second pair of eyes lays the model beside your picture and sends it back if something is off. *Quick* leaves that out.
+- **You fix by clicking.** Click a part, pick *Thinner*, *Longer*, *Smoother*, a colour or *Not like the picture*. You see the old and the new one side by side and keep the one you like. Every version stays.
+- **It fits your mod.** Item, block, entity or armor, for GeckoLib 4 or plain Java, 1.20.1 or 1.21.1. *Save for my mod* writes the files into the right places of your project, or gives you a zip.
+- **Blockbench is there** when you want it: *Edit it myself in Blockbench* opens the model in the same window, with the AI's terminal beside it.
+- **On the phone too.** Pair it with a code on the same Wi-Fi to drop pictures, watch and correct.
+
+![A model beside its picture](docs/beside.png)
+
+![A click on a part shows what can be changed](docs/fix.png)
+
+Plain Java needs no other mod, but plain blocks and items don't move, and their parts turn only in steps of 22.5 degrees. Armor needs GeckoLib.
 
 ## Start
 
-Open the program. It opens in an app window if you have Edge or Chrome, and in your browser otherwise. Your desks are kept in the `BlockWebAI` folder inside your Documents folder, on a Mac in your home folder.
+You need [Claude Code](https://code.claude.com/docs/en/setup), signed in with your own account. It runs in the background with your plan. This program never sees or stores your sign-in details. If something is missing, too old, not signed in or at its limit, the page says so and what to do.
+
+Open the program. It opens in an app window if you have Edge or Chrome, and in your browser otherwise. Keep that window open while models are made: Blockbench runs in it. You can cover it with other windows. Close it and the work waits until you open it again.
 
 The Mac app is not signed by Apple, so macOS blocks it the first time. Press **Done**, open System Settings > Privacy & Security, scroll down to Security and press **Open Anyway**. After that a double click is enough.
 
-Drop a picture on the mat, write what you want under **Task** and press **Start** (Cmd+Enter on a Mac, Ctrl+Enter elsewhere). If the AI asks something in its terminal, such as signing in the first time, a yellow line points to it.
-
-The AI is the Claude Code or Codex installed on your computer. It runs with your own account, as it does in its own window. This program never sees or stores your sign-in details.
-
-The program closes two minutes after you close its window. It stays open while an AI is working or while home network access is on.
+Your models are kept in the `BlockWebAI` folder inside your Documents folder, on a Mac in your home folder. Removed ones move to `removed` inside it.
 
 | Option | What it does |
 |---|---|
@@ -32,17 +36,13 @@ The program closes two minutes after you close its window. It stays open while a
 | `--port 48620` | Uses another port |
 | `BLOCKWEBAI_HOME` | Environment variable: another folder for the files |
 
-The interface is in English. Pick Türkçe at the top right for Turkish; open sessions keep running.
+The interface is in English. Turkish is in the settings.
 
 ## Connect a phone
 
-![Pairing, desk, session and compare on a phone](docs/phone.png)
-
-Press **Connect a phone** at the top right, turn on network access and scan the QR code. While access is off, the program answers only this computer. While it is on, only devices on your home network that paired with the code get in. Windows may ask for firewall permission the first time. Allow private networks only.
+Settings > **Phone or tablet**: turn on network access and scan the QR code. While access is off, the program answers only this computer. While it is on, only devices on your home network that paired with the code get in. Windows may ask for firewall permission the first time. Allow private networks only.
 
 The connection on your home network is not encrypted (http). Don't turn it on in a shared network you don't trust.
-
-A paired device can't type in the terminal. You give that permission separately in the device list, because the terminal can run commands on your computer.
 
 ## Development
 

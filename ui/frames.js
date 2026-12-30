@@ -15,12 +15,18 @@ let own;
 /** A name of its own for each Blockbench gives it a process of its own. Only this computer's browsers know these names. */
 const originOf = (letter) => (own ??= fetch(`http://a.localhost:${location.port}/ping`, { mode: 'no-cors', cache: 'no-store', signal: AbortSignal.timeout(1500) }).then(() => true, () => false)).then((known) => (known ? `http://${letter}.localhost:${location.port}` : location.origin));
 
+const draws3d = () => {
+	const drawing = document.createElement('canvas').getContext('webgl2');
+	drawing?.getExtension('WEBGL_lose_context')?.loseContext();
+	return !!drawing;
+};
 export async function host({ id, letter, key }) {
 	unhost({ id });
 	const turn = (wanted[id] = {});
 	const origin = await originOf(letter);
 	// Taken back or asked for anew meanwhile.
 	if (wanted[id] !== turn) return;
+	if (!draws3d()) return quietly(line.call('opened', id, '@view.no3d'));
 	const frame = h('iframe', { title: t('expert.frame'), src: `${origin}/bb/index.html?s=${encodeURIComponent(id)}&l=${language()}`, allow: 'clipboard-read; clipboard-write; fullscreen' });
 	open.set(id, { frame, origin, key });
 	layer.append(frame);

@@ -181,6 +181,19 @@ async function start() {
 	await until(() => typeof BBPlugin === 'function' && typeof MediaPreview === 'object' && MediaPreview && Blockbench.setup_successful, 'interface');
 	await plugins();
 	dressUp();
+	// Bedrock keeps how an item is held in the model file, in a version that GeckoLib does not read. It has its own place for it.
+	const { compile } = Codecs.bedrock;
+	Codecs.bedrock.compile = function (...args) {
+		if (Format.id !== 'geckolib_model' || !Format.display_mode) return compile.apply(this, args);
+		Format.display_mode = false;
+		try {
+			const model = compile.apply(this, args);
+			for (const geometry of model?.['minecraft:geometry'] ?? []) delete geometry.item_display_transforms;
+			return model;
+		} finally {
+			Format.display_mode = true;
+		}
+	};
 	for (const event of ['pointerdown', 'pointermove', 'wheel', 'keydown']) addEventListener(event, busy, { capture: true, passive: true });
 	__bbmcp.journal.onEntry(({ rev, actor, label }) => (busy(), tell('change', { rev, actor, label })));
 	onPlaying((what) => tell('playing', what));
@@ -204,11 +217,17 @@ async function start() {
 	void navigator.locks?.request(`desk-${Math.random()}`, () => new Promise(() => {}));
 }
 
+/** GeckoLib's plugin notices only at the next change of tabs that a model has become an item. Until then Blockbench would
+ * save it without how it is held, and the engine would export it so. */
+function held() {
+	if (project() && Project.geckolib_model_type === 'ITEM') Format.display_mode = true;
+}
 async function answer({ id, act, args = [], call }) {
 	let reply;
 	try {
+		held();
 		const value = call
-			? await new Promise((resolve) => (calls.set(id, resolve), __engine.postMessage({ call: { id, ...call } })))
+			? await new Promise((resolve) => (calls.set(id, resolve), __engine.postMessage({ call: { id, ...call } }))).finally(held)
 			: await api[act](...args);
 		reply = { id, value: value ?? null };
 	} catch (error) {

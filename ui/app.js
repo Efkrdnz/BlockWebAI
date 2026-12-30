@@ -244,3 +244,9 @@ async function begin() {
 addEventListener('hashchange', () => /[#&](k|pair)=/.test(location.hash) && location.reload());
 addEventListener('unhandledrejection', (e) => console.error(e.reason));
 await begin();
+
+// A CSS animation would have the browser draw the whole page anew 60 times a second for as long as a model is made.
+if (!matchMedia('(prefers-reduced-motion: reduce)').matches) {
+	let turn = 0;
+	setInterval(() => document.hidden || !document.querySelector('.spin, .now') || document.documentElement.style.setProperty('--turn', `${(turn = (turn + 36) % 360)}deg`), 110);
+}

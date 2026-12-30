@@ -485,5 +485,6 @@
 	"help.update.waiting": "Updating",
 	"help.update.done": "Claude Code is up to date.",
 	"help.update.failed": "The update did not go through.",
+	"view.no3d": "This browser can’t draw 3D right now. Close and reopen the window. If it stays, turn on graphics acceleration in the browser’s settings.",
 	"problem.nothing": "Nothing was changed. Try to say it differently, or pick a stronger change."
 }

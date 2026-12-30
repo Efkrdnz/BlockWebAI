@@ -39,6 +39,16 @@
 		return `${t.slice(0, 8)}-${t.slice(8, 12)}-${t.slice(12, 16)}-${t.slice(16, 20)}-${t.slice(20)}`;
 	};
 
+	// The browser's own waits for the next drawn picture of the page, which never comes while its window is covered.
+	HTMLImageElement.prototype.decode = function () {
+		const broken = () => new DOMException('The picture cannot be decoded.', 'EncodingError');
+		if (this.complete) return this.naturalWidth ? Promise.resolve() : Promise.reject(broken());
+		return new Promise((resolve, reject) => {
+			this.addEventListener('load', () => resolve(), { once: true });
+			this.addEventListener('error', () => reject(broken()), { once: true });
+		});
+	};
+
 	// A browser puts a page to sleep when its window is covered. The AI works on, so time comes from a worker then.
 	const clock = new Worker(URL.createObjectURL(new Blob([`
 		const running = new Map();

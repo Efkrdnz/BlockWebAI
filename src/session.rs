@@ -525,7 +525,7 @@ impl Session {
         // A tool that never comes back holds everything that follows: the AI cannot help itself out of that, the desk can.
         if result.as_ref().map_or(true, |result| result["isError"] == true && result.to_string().contains("did not answer within")) && !self.closed.load(SeqCst) && self.frame().is_some_and(|now| Arc::ptr_eq(&now, &frame)) {
             let since = Instant::now();
-            return if frame.ask(json!({ "act": "facts", "args": [] }), PATIENCE).await.is_ok() {
+            return if self.answers(&frame).await {
                 if writes { self.soil("ai", format!("@step.{name}")) }
                 text(format!("{name} took long and is through now, {} seconds later. Look with bb_context what it has done before you repeat it, and give it smaller pieces.", since.elapsed().as_secs() + 30), false)
             } else {
@@ -539,6 +539,14 @@ impl Session {
         let news = std::mem::take(&mut *self.unread.lock().unwrap());
         if !news.is_empty() && let Some(content) = result["content"].as_array_mut() { content.insert(0, words(format!("FROM THE USER:\n- {}", news.join("\n- ")))) }
         result
+    }
+    /// Does Blockbench still do what it is told? The page may be alive while the engine's part in it waits for ever.
+    async fn answers(&self, frame: &Frame) -> bool {
+        let end = Instant::now() + PATIENCE;
+        while Instant::now() < end {
+            if frame.ask(json!({ "call": { "name": "bb_status", "args": {} } }), PATIENCE).await.is_ok_and(|result| result["isError"] != true) { return true }
+        }
+        false
     }
     fn task(&self) -> Answer {
         self.unread.lock().unwrap().clear();
@@ -614,7 +622,12 @@ impl Session {
     /// Runs what the AI has calculated and hands the result to a tool.
     async fn script(self: &Arc<Self>, args: &Value) -> Value {
         if let Some(library) = args["library"].as_str() { *self.library.lock().unwrap() = library.into() }
-        let (library, code) = (self.library.lock().unwrap().clone(), args["code"].as_str().unwrap_or("").to_string());
+        let (mut library, code) = (self.library.lock().unwrap().clone(), args["code"].as_str().unwrap_or("").to_string());
+        if library.contains("model.") || code.contains("model.") {
+            let now = if self.frame().is_some() { self.act("compile", json!([])).await.ok() } else { None };
+            let now = now.and_then(|now| serde_json::from_str::<Value>(now["content"].as_str()?).ok()).unwrap_or_default();
+            library = format!("const model = {};\n{library}", outline(&now));
+        }
         // A script may not take the whole program with it, however deep it goes.
         let (say, heard) = tokio::sync::oneshot::channel();
         let _ = std::thread::Builder::new().stack_size(32 << 20).spawn(move || say.send(crate::script::run(&library, &code)));
@@ -766,8 +779,32 @@ pub fn writers(tools: &Value) -> HashSet<String> {
     tools.as_array().into_iter().flatten().filter(|tool| tool["annotations"]["readOnlyHint"] != true).filter_map(|tool| tool["name"].as_str().map(Into::into)).collect()
 }
 
+/// What stands in Blockbench, as bb_build takes it: for scripts that work on what is there.
+fn outline(file: &Value) -> Value {
+    fn walk(nodes: &Value, parent: &Value, groups: &Value, owner: &mut std::collections::HashMap<String, Value>, bones: &mut Vec<Value>) {
+        for node in nodes.as_array().into_iter().flatten() {
+            if let Some(cube) = node.as_str() {
+                owner.insert(cube.into(), parent.clone());
+                continue;
+            }
+            // Newer files keep the bones beside the tree, older ones in it.
+            let bone = groups.as_array().into_iter().flatten().find(|group| group["uuid"] == node["uuid"]).unwrap_or(node);
+            bones.push(json!({ "name": bone["name"], "parent": parent, "pivot": bone["origin"], "rotation": bone["rotation"] }));
+            walk(&node["children"], &bone["name"], groups, owner, bones);
+        }
+    }
+    let (mut owner, mut bones) = (Default::default(), vec![]);
+    walk(&file["outliner"], &Value::Null, &file["groups"], &mut owner, &mut bones);
+    let cubes: Vec<Value> = file["elements"].as_array().into_iter().flatten().filter(|cube| cube["type"] == "cube" || cube["type"].is_null()).map(|cube| {
+        let side = |n: usize| ((cube["to"][n].as_f64().unwrap_or(0.0) - cube["from"][n].as_f64().unwrap_or(0.0)) * 1000.0).round() / 1000.0;
+        let or_zero = |value: &Value| if value.is_array() { value.clone() } else { json!([0, 0, 0]) };
+        json!({ "name": cube["name"], "bone": owner.get(cube["uuid"].as_str().unwrap_or("")), "from": cube["from"], "size": [side(0), side(1), side(2)], "pivot": or_zero(&cube["origin"]), "rotation": or_zero(&cube["rotation"]), "inflate": cube["inflate"].as_f64().unwrap_or(0.0) })
+    }).collect();
+    json!({ "cubes": cubes, "bones": bones })
+}
+
 /// How long Blockbench may be busy with one thing before it counts as stuck.
-const PATIENCE: Duration = Duration::from_secs(90);
+const PATIENCE: Duration = Duration::from_secs(60);
 
 const GUIDE: &str = r#"# Modelling desk
 
@@ -785,6 +822,8 @@ else meanwhile: nobody answers questions, nobody approves on the way. Everything
      detail showpiece in bb_brief with limits.cubes up to 400; 150 to 400 cubes are right for a rich weapon. A plain
      object stays plain.
    Where a tool or its guide says to ask or show the user: decide yourself, as a careful craftsman would.
+   A picture that lies aslant: count and name what you see after bb_reference has turned it upright, and send desk_plan again
+   if the first was wrong.
 2. **Shape.** First bb_project with the target that desk_task names, then bb_reference (it cuts the thing out and turns it upright), bb_brief, then build part by part, the large
    forms first. Say each part with desk_progress. The eye goes first to HOW an outline is made:
    - A smooth curve is a few long cubes, each turned a little more than the one before and overlapping it, thinner
@@ -833,6 +872,13 @@ mod tests {
         let a = r#"{"meta":{"format_version":"5.0","creation_time":1},"elements":[1]}"#;
         assert_eq!(fingerprint(a), fingerprint(&a.replace(":1}", ":2}")));
         assert_ne!(fingerprint(a), fingerprint(&a.replace("[1]", "[2]")));
+    }
+    #[test]
+    fn scripts_see_the_model() {
+        let file = json!({ "outliner": [{ "uuid": "g", "children": ["a", { "uuid": "h", "children": ["b"] }] }], "groups": [{ "uuid": "g", "name": "blade", "origin": [0, 4, 0], "rotation": [0, 0, 0] }, { "uuid": "h", "name": "tip", "origin": [0, 9, 0], "rotation": [0, 0, 5] }],
+            "elements": [{ "uuid": "a", "name": "core", "type": "cube", "from": [0, 1, 2], "to": [2, 4, 2.5], "origin": [1, 1, 1], "rotation": [0, 0, 20] }, { "uuid": "b", "name": "point", "type": "cube", "from": [0, 0, 0], "to": [1, 1, 1], "inflate": 0.2 }] });
+        let (value, _) = crate::script::run(&format!("const model = {};", outline(&file)), "return [model.cubes.filter(({ bone }) => bone === 'tip')[0].inflate, model.cubes[0].size, model.bones[1].parent]").unwrap();
+        assert_eq!(value.unwrap().to_string(), r#"[0.2,[2,3,0.5],"blade"]"#);
     }
     #[test]
     fn what_it_does_now_replaces_what_it_did() {

@@ -143,7 +143,7 @@ impl Made {
             format!("Decide from the picture what it is, and say it in desk_plan:\n{}", known.map(|kind| format!("- {kind}, for {}: {}", what(kind), self.target(kind))).collect::<Vec<_>>().join("\n"))
         } else { format!("{} ({}), for bb_project. The user has chosen this.", self.target(&self.kind), what(&self.kind)) };
         if self.java() && self.kind != "creature" {
-            text += "\nPlain Minecraft without any other mod. For items and blocks that means: each cube turns around ONE axis only, by 22.5 or 45 degrees, and nothing moves. So plan curves as few, well chosen angles from the start, and let the texture carry what form cannot. In the animation stage set only how it is held or placed (bb_display); an animated texture is possible where something flickers.";
+            text += "\nPlain Minecraft without any other mod. For items and blocks that means: each cube turns around ONE axis only, by 22.5 or 45 degrees, and nothing moves. So plan curves as few, well chosen angles from the start, and let the texture carry what form cannot. Of the desk_script helpers only between fits here, with both ends on such an angle; cover, claw and ring turn freely. In the animation stage set only how it is held or placed (bb_display); an animated texture is possible where something flickers.";
         }
         if self.java() && (self.kind.is_empty() || self.kind == "creature") {
             text += "\nA creature of plain Minecraft is built from Java model classes: whole pixels, box UV, bones that turn freely, clips that the engine writes as Java code.";

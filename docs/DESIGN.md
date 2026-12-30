@@ -3,19 +3,34 @@
 ## Parts
 
 ```
-Claude Code / Codex ── blockwebai mcp ──┐
-                                        ▼
-phone, tablet ────────────────► blockwebai (Rust) ◄──── browser window
-                                 desk, history, approval,  ├─ interface (ui/)
-                                 terminal, pairing         ├─ Blockbench A  (iframe + engine worker)
-                                                           └─ Blockbench B  (iframe + engine worker)
+Claude Code, one per model ── blockwebai mcp ──┐
+                                               ▼
+phone, tablet ───────────────────────► blockwebai (Rust) ◄──── browser window
+Claude Code, for a second look ───────► the line of models,  ├─ interface (ui/)
+                                        versions, checks,    ├─ Blockbench, unseen  (iframe + engine worker)
+                                        pairing              └─ one more for each model being made
 ```
 
-- `src/`: the program. `web.rs` doors and checks, `session.rs` a session, `mcp.rs` the line to the AI, `ai.rs` the terminal, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the desk on disk, `mac.rs` what is different on a Mac.
-- `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the hand of the desk, `look.js` draws the model (clay and glow), `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP.
+- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` the conversation with Claude Code, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `mac.rs` what is different on a Mac.
+- `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP.
 - `ui/`: the interface, plain JavaScript without a framework.
 - `lang/`: every text that a person reads, one file per language.
 - `tools/build.mjs`: builds the web version of Blockbench and the engine from source into `dist/`. `build.rs` puts that into the program. `tools/mac.mjs` packs the Mac app.
+
+## From picture to model
+
+1. The line: as many models are made at a time as the settings say. Each gets a Blockbench and a conversation with Claude Code of its own, started without any tools but the ones of this program.
+2. The AI looks at the picture and writes the request a demanding customer would have written: parts, proportions, materials, what moves. Then it builds the shape, paints and animates.
+3. It hands in each stage. A stage is refused before anybody looks if the model was not laid beside the picture since its last change. Then a fresh Claude, which has not seen how the model came about, gets the picture, both laid over each other, the model from four sides, six close-ups and, at the end, moments of its movement. What it finds goes back as a list, up to three times for shape and texture and twice for the rest.
+4. A change works the same way: the click becomes a sentence with the names of the bones, the second look compares before and after, and the user picks one.
+
+What stops all of it is the same for all models (Claude Code missing, too old, not signed in, at its limit), so it is said once, and everything goes on by itself when it is solved. A model that was being made when the program closed goes on from its last change.
+
+**A place to calculate.** Smooth outlines, claws and rings are arithmetic, and the AI has no shell here. `desk_script` runs JavaScript in the program itself (Boa), without files or network, and hands the result straight to a tool of the engine. The helpers in front of it lay long turned cubes along a curve, which is what tells a smooth blade from a staircase.
+
+**A tool that never comes back.** If Blockbench doesn't answer for a minute after a call has failed, it is started anew with the model as last saved, and the AI is told what happened.
+
+**What it becomes is part of the model.** Kind, GeckoLib or plain Java, and version are chosen before it starts, with the last choice as the default. A finished model is not converted, because plain Java allows one axis and steps of 22.5 degrees: it is made anew beside the old one.
 
 ## Decisions
 
@@ -29,27 +44,27 @@ phone, tablet ────────────────► blockwebai (Ru
 
 **Motion plays without the animation screen.** Blockbench itself computes the pose, so you see the motion that gets exported. Other devices receive it as 12 pictures a second.
 
-**The modelling guide is in the session folder.** The engine's `SKILL.md` is taken in at build time and written into `CLAUDE.md` and `AGENTS.md`. The user's own settings are left alone.
+**The modelling guide is in the folder of the model.** The engine's `SKILL.md` is taken in at build time and written into `CLAUDE.md` and `AGENTS.md`. The user's own settings are left alone.
 
 **English first, other languages by choice.** The language is one setting for the program and all its devices, and it changes in place, without a reload. What the program writes to disk about a step is a key such as `@step.bb_build`, so old history changes language too. The AI always gets its instructions in English and answers in the language the user writes in. To add a language, copy `lang/en.json`, translate it and add it to `ui/lang.js` and `src/lang.rs`. A test names every text that is missing or unused.
 
-**One session, one window.** The Blockbench of a session lives in one place at a time. When another device asks for it, the model is saved and moves there. The others see a live picture, and can ask to turn it.
+**One Blockbench for each model, in one window.** They run unseen in a window on this computer. Phones see the saved model, drawn by the page itself. If no window is left, work waits.
 
-**When the window is covered.** Browsers put covered pages to sleep. The clock then comes from a worker, and the AI keeps working. Without motion, drawing drops to once a second.
+**When the window is covered.** Browsers put covered pages to sleep. The clock then comes from a worker, and the AI keeps working. Without motion, drawing drops to once a second. The page itself has no running CSS animation for the same reason: a single turning ring made a machine without a graphics card draw everything 60 times a second.
 
-**On a Mac the app is only a starter.** Each double click starts a small process that hands over to the running program and ends, so the second click opens the window again. Finder gives programs a short `PATH`, so the program asks the login shell where Claude Code and Codex are. Desks are kept in the home folder: macOS guards Documents, and iCloud may move files out of it.
+**On a Mac the app is only a starter.** Each double click starts a small process that hands over to the running program and ends, so the second click opens the window again. Finder gives programs a short `PATH`, so the program asks the login shell where Claude Code and Codex are. Models are kept in the home folder: macOS guards Documents, and iCloud may move files out of it.
 
 ## Security
 
 - By default the program listens only on `127.0.0.1`. With home network access on, private network addresses are added and nothing else.
 - Every request is checked for its host name and the page it came from. A foreign site can't get in, even if it points its name here.
 - The computer's own window comes in with a key that works once, other devices with a six digit code: three minutes, five tries, one device. Only hashes of the cookies are on disk.
-- Every AI has its own key, which opens only its own session. The engine reaches only its own session folder and the references.
-- Claude Code and Codex are opened unchanged, in their own terminal.
+- Every AI has its own key, which opens only its own model. The engine reaches only the folder of that model, its pictures and, while saving, your mod.
+- Claude Code is started unchanged with the user's own sign-in, and gets no tools of its own while it builds: no shell, no files, no web. In the expert view it opens in its own terminal.
 
 ## Measurements
 
-December 29, 2026, the same cloud machine (4 cores, no graphics card), the same desk, two sessions. The old version was Electron 43.
+December 29, 2026, the same cloud machine (4 cores, no graphics card), the same two models. The old version was Electron 43. Measured before the new pages.
 
 | | Old | New |
 |---|---|---|

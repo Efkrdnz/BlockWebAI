@@ -66,8 +66,7 @@ textarea { width: 100%; resize: vertical; }
 .steps i.done { background: var(--good); }
 .steps i.now { background: linear-gradient(90deg, var(--tape) 45%, #3a424e 45%); }
 .tick { color: var(--good); font-weight: 700; }
-.spin { width: 13px; height: 13px; flex: none; border: 2.5px solid #ffce3a40; border-top-color: var(--tape); border-radius: 50%; animation: spin 1.1s linear infinite; }
-@keyframes spin { to { rotate: 360deg; } }
+.spin { width: 13px; height: 13px; flex: none; border: 2.5px solid #ffce3a40; border-top-color: var(--tape); border-radius: 50%; rotate: var(--turn); }
 .need { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 18px; padding: 14px 18px; margin-bottom: 26px; border-radius: 10px; background: var(--tape); color: var(--ink); }
 .need p { flex: 1 1 300px; }
 .need strong { display: block; font-size: 17px; }
@@ -108,7 +107,7 @@ textarea { width: 100%; resize: vertical; }
 .plan > li::before { content: ''; position: absolute; left: 3px; top: 4px; width: 14px; height: 14px; border-radius: 50%; border: 2.5px solid #4b5563; }
 .plan > li:not(:last-child)::after { content: ''; position: absolute; left: 11px; top: 25px; bottom: 1px; width: 2px; background: #3a424e; }
 .plan > li.done::before { border: 0; background: none; content: '✓'; color: var(--good); font-weight: 800; font-size: 17px; line-height: 1; left: 5px; width: auto; height: auto; }
-.plan > li.now::before { border-color: #ffce3a40; border-top-color: var(--tape); animation: spin 1.1s linear infinite; }
+.plan > li.now::before { border-color: #ffce3a40; border-top-color: var(--tape); rotate: var(--turn); }
 .plan strong { font-weight: 650; }
 .plan .later { color: var(--dim); }
 .log { margin-top: 5px; display: grid; gap: 6px; color: var(--dim); font-size: 14px; }
@@ -278,4 +277,3 @@ details p { white-space: pre-wrap; margin-top: 8px; }
 	.job.picked .push { display: none; }
 	dialog.sheet { margin-block-end: 10px; max-height: calc(100dvh - 20px); }
 }
-@media (prefers-reduced-motion: reduce) { .spin, .plan > li.now::before { animation: none; } }

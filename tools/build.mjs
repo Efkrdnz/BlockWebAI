@@ -45,7 +45,7 @@ async function ui() {
 	const out = join(dist, 'ui');
 	rmSync(out, { recursive: true, force: true });
 	await build({ entryPoints: { app: join(root, 'ui/app.js'), style: join(root, 'ui/style.css') }, outdir: out, bundle: true, minify: true, format: 'esm', splitting: true, target: 'es2022', loader: { '.woff2': 'file' }, assetNames: '[name]', chunkNames: '[name]-[hash]', logLevel: 'warning' });
-	for (const file of ['index.html', 'icon.svg', 'app.webmanifest']) cpSync(join(root, 'ui', file), join(out, file));
+	for (const file of ['index.html', 'icon.svg', 'app.webmanifest', 'example-picture.webp', 'example-model.webp']) cpSync(join(root, 'ui', file), join(out, file));
 }
 
 async function blockbench() {

@@ -1,8 +1,8 @@
-// Opens BlockWebAI.app on a real Mac the way Finder does, and lets a stand-in AI build a model in it.
+// Opens BlockWebAI.app on a real Mac the way Finder does, and lets a stand-in for Claude Code build models in it.
 // Only for a machine that is thrown away afterwards: it writes into the home folder and closes the browsers.
 //   node tests/mac.mjs <BlockWebAI.app> <folder for pictures and notes>
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { Client } from './client.mjs';
@@ -25,10 +25,6 @@ say(null, 'system', sh('sw_vers -productVersion; uname -m; ls -d /Applications/{
 say(null, 'what Gatekeeper thinks of the app', sh(`spctl --assess --type execute --verbose=2 "${app}"`).replaceAll('\n', ' '));
 say(sh(`codesign --verify --strict "${app}" && echo fine`) === 'fine', 'the signature is whole');
 
-// The stand-in for an AI is the session's “terminal”: it gets the same way in as Claude Code does.
-mkdirSync(join(home, '.program'), { recursive: true });
-writeFileSync(join(home, '.program/settings.json'), JSON.stringify({ shell: [process.execPath, resolve('tests/mac-ai.cjs')] }));
-
 // A Chrome that has never run greets the person first, and the page waits behind that.
 for (const folder of ['Google/Chrome', 'Microsoft Edge']) { const place = join(homedir(), 'Library/Application Support', folder); mkdirSync(place, { recursive: true }); writeFileSync(join(place, 'First Run'), ''); }
 
@@ -40,68 +36,79 @@ await wait(6000);
 picture('1-first-window');
 say(/--app=|Safari/.test(sh(`ps -axo args | grep -E -- '--app=http|MacOS/Safari' | grep -v grep`)), 'a browser opened by itself');
 let state = await me.call('state');
-say(state.programs.claude && state.programs.codex, 'Claude Code and Codex are found although Finder knows no PATH', JSON.stringify(state.programs));
+say(!!state.programs.versions.claude, 'Claude Code is found although Finder knows no PATH', JSON.stringify(state.programs));
 
-await me.call('createDesk', 'Mac');
-await me.call('addSession');
-await me.call('updateDesk', { brief: 'A small test sword', target: 'geckolib4.item' });
-const ready = (count) => until(async () => (state = await me.call('state')).desk.sessions.filter(({ live }) => live.blockbench === 'ready').length >= count && state, 90000);
-say(await ready(2), 'the window runs two Blockbenches', JSON.stringify(state.desk.sessions.map(({ live }) => [live.blockbench, live.problem])));
-await me.call('startAi', 'A', 'custom', { cols: 100, rows: 30 });
-const built = await until(async () => { const text = await me.call('terminalScreen', 'A'); return /FINISHED|FAILED/.test(text) && text; }, 120000);
-say(!!built && !/FAILED/.test(built), 'the AI builds, looks and hands in through the engine');
-writeFileSync(join(out, 'terminal-A.txt'), built ?? await me.call('terminalScreen', 'A'));
-await wait(2500);
-picture('2-model');
-const model = await (await me.get('/api/model/A')).json().catch(() => null);
-say(model?.elements?.length === 3, 'the model is saved', `${model?.elements?.length} cubes`);
-await me.call('decide', 'A', { approve: true });
-const [shot] = await me.call('render', 'A', { yaws: [35], size: 600 });
-writeFileSync(join(out, 'render.png'), Buffer.from(shot.split(',')[1], 'base64'));
+// Three pictures at once, no word typed. Claude Code is there, but nobody has signed in.
+const drop = async (file, name) => {
+	const answer = await me.get(`/api/new?${new URLSearchParams({ file: name, quick: false })}`, { method: 'POST', body: readFileSync(resolve('docs/pictures', file)) });
+	if (!answer.ok) throw new Error(await answer.text());
+	return (await answer.json()).id;
+};
+const ids = [await drop('hammer.png', 'honey hammer.png'), await drop('trident.png', 'trident.png'), await drop('hammer.png', 'second hammer.png')];
+const now = async () => (state = await me.call('state'));
+const states = () => ids.map((id) => state.jobs.find((job) => job.id === id)?.state).join(', ');
+say(await until(async () => (await now()).trouble?.kind === 'signin', 90000), 'without a sign-in it says so and waits', JSON.stringify(state.trouble));
+await wait(1500);
+picture('2-sign-in');
+const quit = async () => {
+	await me.call('quit').catch(() => {});
+	return until(() => !programs(), 15000);
+};
+say(await quit(), 'it ends when told', programs());
+say(!existsSync(note), 'and leaves nothing behind');
 
-for (const kind of ['claude', 'codex']) {
-	if (!state.programs[kind]) continue;
-	await me.call('startAi', 'B', kind, { cols: 100, rows: 30 });
-	const text = await until(async () => { const seen = await me.call('terminalScreen', 'B'); return seen.length > 200 && seen; }, 30000);
-	await wait(4000);
-	picture(`3-${kind}`);
-	const seen = await me.call('terminalScreen', 'B');
-	writeFileSync(join(out, `terminal-${kind}.txt`), seen);
-	say(!!text && !/program ended/.test(seen), `${kind} starts in the terminal`);
-	await me.call('stopAi', 'B');
-	await until(async () => (await me.call('state')).desk.sessions[1].live.ai === 'off');
-}
+// From here on a stand-in plays Claude Code: the pages, the engine and Blockbench are the real ones.
+const bin = join(homedir(), '.local/bin'), seen = join(homedir(), 'standin');
+for (const folder of [bin, seen]) mkdirSync(folder, { recursive: true });
+writeFileSync(join(seen, 'mood.json'), JSON.stringify({ slow: 4000 }));
+rmSync(join(bin, 'claude'), { force: true });
+writeFileSync(join(bin, 'claude'), `#!/bin/sh\nSTANDIN='${seen}' exec '${process.execPath}' '${resolve('tests/claude.cjs')}' "$@"\n`, { mode: 0o755 });
+doubleClick();
+await until(() => existsSync(note));
+await wait(2000);
+me = await Client.local(home);
+say(await until(async () => (await now()).jobs.filter((job) => job.state === 'making').length === 2, 60000), 'opened again it goes on by itself: two at once, one waits', states());
+await wait(9000);
+picture('3-being-made');
+say(await until(async () => (await now()).jobs.length === 3 && state.jobs.every((job) => job.state === 'done'), 300000), 'all three are finished', states());
+await wait(1500);
+picture('4-finished');
+const model = await (await me.get(`/api/model/${ids[0]}`)).json().catch(() => null);
+say(model?.elements?.length >= 2, 'the model is saved', `${model?.elements?.length} cubes`);
 
-const before = sh(`osascript -e 'tell application "Google Chrome" to count windows'`);
+await me.call('change', ids[0], [{ part: 'Blade', bones: ['blade'], wish: 'Blade (bones: blade): make it thicker', label: 'Blade: thicker' }]);
+say(await until(async () => (await now()).jobs.find((job) => job.id === ids[0]).compare, 90000), 'a change is made and stands beside the old one');
+const mod = join(homedir(), 'my mod');
+mkdirSync(mod, { recursive: true });
+writeFileSync(join(mod, 'build.gradle'), "plugins { id 'net.neoforged.moddev' version '2.0.1' }\nversion = '1.0'\n");
+const kept = await me.call('save', ids[1], { folder: mod }).catch((error) => ({ error: error.message }));
+say(kept.files?.length >= 3, 'the files for the game are in the mod', JSON.stringify(kept.files ?? kept));
+
+const count = () => sh(`osascript -e 'tell application "Google Chrome" to count windows'`);
+const before = count();
 doubleClick();
 await wait(4000);
-say(null, 'Chrome windows before and after a second double click', `${before} and ${sh(`osascript -e 'tell application "Google Chrome" to count windows'`)}`);
+say(null, 'Chrome windows before and after a second double click', `${before} and ${count()}`);
 say(programs().split('\n').length === 1, 'still one program', programs().replaceAll('\n', ' | '));
 
 // The same page in Safari.
-await me.call('stopAi', 'A');
 sh(`pkill -x 'Google Chrome'`);
-say(await until(async () => (await me.call('state')).desk.sessions.every(({ live }) => live.blockbench === 'none')), 'closing the window frees both Blockbenches');
+await wait(2000);
 me.close();
 const { port, secret } = JSON.parse(readFileSync(note, 'utf8'));
 const key = await (await fetch(`http://127.0.0.1:${port}/again`, { method: 'POST', headers: { authorization: `Bearer ${secret}` } })).text();
 execFileSync('open', ['-a', 'Safari', `http://127.0.0.1:${port}/#k=${key}`]);
 me = await Client.local(home);
-say(await ready(2), 'Safari runs two Blockbenches', JSON.stringify(state.desk?.sessions.map(({ live }) => [live.blockbench, live.problem])));
-await wait(3000);
-picture('4-safari');
-sh(`pkill -x Safari`);
-await wait(1500);
-
-await me.call('quit').catch(() => {});
-say(await until(() => !programs(), 15000), 'it ends when told', programs());
-say(!existsSync(note), 'and leaves nothing behind');
-
-// With nobody there it ends by itself, model saved.
-doubleClick();
-await until(() => existsSync(note));
 await wait(5000);
-sh(`pkill -x 'Google Chrome'`);
+picture('5-safari');
+await me.call('change', ids[2], [{ part: 'Blade', bones: ['blade'], wish: 'Blade (bones: blade): make it longer', label: 'Blade: longer' }]);
+say(await until(async () => (await now()).jobs.find((job) => job.id === ids[2]).compare, 120000), 'Safari runs Blockbench too', JSON.stringify(state.jobs.find((job) => job.id === ids[2])?.problem));
+await wait(2000);
+picture('6-safari-changed');
+me.close();
+sh('pkill -x Safari');
+
+// With nobody there it ends by itself.
 const alone = Date.now();
 say(await until(() => !programs(), 170000), 'it ends by itself after the last window is closed', `${Math.round((Date.now() - alone) / 1000)} s`);
 writeFileSync(join(out, 'result.txt'), `${lines.join('\n')}\n`);

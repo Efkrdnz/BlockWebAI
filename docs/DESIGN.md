@@ -42,7 +42,7 @@ One press on a finished model gives a timelapse of how it is built, filmed from 
 4. **The stage** (`stage.js`) does it with Blockbench's own objects, tools and panels. At the end the model is compared with the finished one, part by part. If anything differs, there is no video.
 5. **The camera** (`camera.js`): the program starts the Chrome, Edge or Brave of this computer unseen, with an empty profile that is deleted afterwards, and takes a picture of the window for each moment through the browser's own developer line. Only our page may use that line. The browser's own encoder (WebCodecs) turns the pictures into H.264, `mp4.rs` writes the file. So no ffmpeg is needed and none is shipped. With room for it, two browsers film half of it each.
 
-Where there is no such browser (a Mac with Safari only), the page in the open window does the same work and paints Blockbench's window over again by itself (`own.js`). It looks nearly the same. That window has to stay open meanwhile.
+Where there is no such browser (only Firefox, say), the page in the open window does the same work and paints Blockbench's window over again by itself (`own.js`). It looks nearly the same. That window has to stay open meanwhile. Safari is left out: it refuses to read back the painted window (seen on GitHub's Mac, December 2026), so there the app says that it needs one of the others.
 
 One video is made at a time. The order is kept with the version of the model, so another shape or a similar length costs no new question to the AI.
 

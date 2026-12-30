@@ -130,7 +130,7 @@ await me.call('change', ids[2], [{ part: 'Blade', bones: ['blade'], wish: 'Blade
 say(await until(async () => (await now()).jobs.find((job) => job.id === ids[2]).compare, 120000), 'Safari runs Blockbench too', JSON.stringify(state.jobs.find((job) => job.id === ids[2])?.problem));
 await wait(2000);
 picture('6-safari-changed');
-await film('safari', { tall: true, own: true }, 14);
+// No film here: Safari reads nothing back of a window painted over again (Dec 2026), and the app says so.
 me.close();
 sh('pkill -x Safari');
 

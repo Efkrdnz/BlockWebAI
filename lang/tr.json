@@ -490,6 +490,7 @@
 	"film.goOwn": "Onlar olmadan çıkar",
 	"film.noBrowser": "Bu bilgisayarda Chrome ya da Edge yok",
 	"film.noBrowserAbout": "Blockbench’in kendi penceresini yalnızca Chrome, Edge ya da Brave filme alabilir. Bunlar yoksa BlockWebAI o pencereyi kendisi çizer. Neredeyse aynı görünür ama video bitene kadar bu pencere açık kalmalı.",
+	"film.needsChrome": "Yapım videosu Chrome, Edge ya da Brave ile çekiliyor, Safari bunu yapamıyor. Birini kurup düğmeye yeniden bas. Modellerin olduğu gibi kalır.",
 	"film.getChrome": "Chrome’u indir",
 	"film.phase.waiting": "Başka bir videonun bitmesini bekliyor",
 	"film.phase.opening": "Blockbench arka planda açılıyor",

@@ -39,7 +39,7 @@ Your models are kept in the `BlockWebAI` folder inside your Documents folder, on
 | `--port 48620` | Uses another port |
 | `BLOCKWEBAI_HOME` | Environment variable: another folder for the files |
 
-The build video is filmed by Chrome, Edge or Brave, unseen in the background. Without one of them, BlockWebAI draws Blockbench's window itself, and its own window has to stay open until the video is ready. Without a graphics card a video can take a quarter of an hour.
+The build video is filmed by Chrome, Edge or Brave, unseen in the background. Without one of them, BlockWebAI draws Blockbench's window itself, and its own window has to stay open until the video is ready. Safari cannot do that either, the app says so. Without a graphics card a video can take a quarter of an hour.
 
 The interface is in English. Turkish is in the settings.
 

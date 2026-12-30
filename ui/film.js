@@ -14,11 +14,14 @@ const size = (bytes) => t('film.size', { n: Math.max(1, Math.round(bytes / 1e6))
 const wished = (state) => ({ ...state.settings.film, own: !state.films, fresh: false });
 const begin = (job, choice) => ask('film', job.id, choice);
 
+/** Safari gives no picture of a painted window back, so nothing can be filmed in it either. */
+const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrom|CriOS|Edg/.test(navigator.userAgent);
+
 /** The few things that can be chosen about it. */
 function choices(job, state) {
 	const now = wished(state), body = h('.foot-rows');
 	const node = dialog('filming', head(t('film.title', { name: job.name }), t('film.about'), () => node.close()), body);
-	const draw = () => show(body, [now], () => [
+	const draw = () => show(body, [now], () => !state.films && SAFARI ? without('film.needsChrome') : [
 		h('.two', { role: 'group', 'aria-label': t('film.shape') }, [false, true].map((tall) => h('button', { ...pressed(now.tall === tall), onclick: () => ((now.tall = tall), draw()) }, h('strong', h(`i.shape${tall ? '.tall' : ''}`), t(tall ? 'film.tall' : 'film.wide')), t(tall ? 'film.tallAbout' : 'film.wideAbout')))),
 		h('.set-row', h('span', t('film.length')), h('.seg', { role: 'group', 'aria-label': t('film.length') }, LENGTHS.map((length) => h('button', { ...pressed(now.length === length), onclick: () => ((now.length = length), draw()) }, t('film.seconds', { n: length }))))),
 		h('label.check', h('input', { type: 'checkbox', checked: now.ending, onchange: (e) => ((now.ending = e.target.checked), draw()) }), h('span', t('film.ending'), h('small', t('film.endingAbout')))),
@@ -30,10 +33,10 @@ function choices(job, state) {
 		} }, t(state.films ? 'film.go' : 'film.goOwn')),
 	]);
 	draw();
-	node.querySelector('.main').focus();
+	node.querySelector('.main')?.focus();
 }
 /** Said before it starts: the window of Blockbench can only be filmed by some browsers. */
-const without = () => h('.exists', h('strong', t('film.noBrowser')), h('p', t('film.noBrowserAbout')), line.device.local ? h('a.button', { href: CHROME, target: '_blank', rel: 'noreferrer' }, t('film.getChrome')) : null);
+const without = (about = 'film.noBrowserAbout') => h('.exists', h('strong', t('film.noBrowser')), h('p', t(about)), line.device.local ? h('a.button', { href: CHROME, target: '_blank', rel: 'noreferrer' }, t('film.getChrome')) : null);
 
 /** In a few words, how far it is. */
 export const filming = ({ phase, done }) => (phase === 'filming' ? t('film.filming', { n: Math.floor(done * 100) }) : t(`film.phase.${phase}`));

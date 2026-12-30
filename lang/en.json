@@ -511,6 +511,7 @@
 	"film.goOwn": "Make it without them",
 	"film.noBrowser": "No Chrome or Edge on this computer",
 	"film.noBrowserAbout": "Only Chrome, Edge or Brave can film Blockbench’s own window. Without one of them, BlockWebAI redraws that window itself. It looks nearly the same, but this window has to stay open until the video is ready.",
+	"film.needsChrome": "The build video is filmed with Chrome, Edge or Brave, Safari can’t do it. Install one of them and press the button again. Your models stay as they are.",
 	"film.getChrome": "Get Chrome",
 	"film.phase.waiting": "Waits for another video",
 	"film.phase.opening": "Opening Blockbench, out of sight",

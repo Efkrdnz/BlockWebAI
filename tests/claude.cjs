@@ -65,7 +65,10 @@ async function build(tools, stage) {
 		bb_animate: { name: 'misc.idle', length: 60, loop: 'loop', poses: [{ t: 30, bones: { blade: { pos: [0, 1, 0] } } }] },
 	};
 	const tool = { shape: 'bb_build', change: 'bb_build', texture: 'bb_paint', animation: 'bb_animate' }[stage];
-	if (tool === 'bb_paint') await tools.call('bb_texture', { action: 'create' });
+	if (tool === 'bb_paint') {
+		await tools.call('bb_uv', { action: 'pack' });
+		await tools.call('bb_texture', { action: 'create' });
+	}
 	await tools.call(tool, args[tool]);
 	await wait(mood().slow ?? 0);
 	const handIn = () => tools.call('desk_submit', { stage, summary: `The ${stage} is there.`, parts: PARTS });

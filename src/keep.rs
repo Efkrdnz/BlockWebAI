@@ -37,10 +37,17 @@ pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite
         args["mod_id"] = "my_mod".into();
         if !made.way.is_empty() { args["minecraft"] = made.version().into() }
     }
-    let result = session.tool("bb_export", args).await;
+    let words = |result: &Value| result["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
+    let mut result = session.tool("bb_export", args.clone()).await;
+    // A mod whose build files keep its name to themselves: its folder is most likely called the same.
+    if let Some(root) = mod_root(folder).filter(|_| result.as_ref().is_ok_and(|result| result["isError"] == true && words(result).contains("what the mod is called"))) {
+        args["mod_id"] = name_of(&root.file_name().unwrap_or_default().to_string_lossy()).into();
+        if !made.way.is_empty() { args["minecraft"] = made.version().into() }
+        result = session.tool("bb_export", args).await;
+    }
     let _ = session.open_engine(None);
     let result = result?;
-    let said = result["content"].as_array().into_iter().flatten().filter_map(|part| part["text"].as_str()).collect::<Vec<_>>().join("\n");
+    let said = words(&result);
     if result["isError"] == true {
         if !overwrite && said.contains("overwrite") { return Ok(json!({ "exists": said })) }
         return Err(said);

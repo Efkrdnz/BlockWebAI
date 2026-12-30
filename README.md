@@ -18,7 +18,7 @@ Drop pictures, get Minecraft models. Each picture becomes its own model: shaped,
 
 ![A click on a part shows what can be changed](docs/fix.png)
 
-![A moment of a build video: a lantern is being painted](docs/film.png)
+![A moment of a build video: a lantern is being painted](docs/film.jpg)
 
 Plain Java needs no other mod, but plain blocks and items don't move, and their parts turn only in steps of 22.5 degrees. Armor needs GeckoLib.
 

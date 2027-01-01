@@ -138,7 +138,7 @@ class Workshop {
 
 	render() {
 		const { state } = this;
-		choose(state.language);
+		choose(state.language, state.programs.maker);
 		// No window on this computer: whoever looks from a phone should know why nothing moves.
 		state.window = line.device.local || !state.jobs.some(({ live }) => live.windowless);
 		const wants = state.jobs.some((job) => ['making', 'waiting', 'fixing'].includes(job.state));

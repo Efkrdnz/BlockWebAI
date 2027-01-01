@@ -4,6 +4,7 @@
 mod ai;
 mod app;
 mod claude;
+mod codex;
 mod devices;
 mod door;
 mod film;

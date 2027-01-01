@@ -1,6 +1,6 @@
 //! Leads every model from its picture to the end without anybody pressing anything: starts what has room, lets a second
 //! pair of eyes look at each stage, sends back what is weak, and goes on where it was after a break.
-use crate::{ai, app::App, claude::{self, Talk, Trouble, Turn, words}, lang, session::{Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
+use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, lang, session::{Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
 use serde_json::{Value, json};
 use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::Duration};
 use tokio::time::{sleep, timeout};
@@ -12,6 +12,25 @@ enum End {
     Problem(String),
 }
 
+/// A conversation with whichever program the user has.
+enum Talk {
+    Claude(claude::Talk),
+    Codex(codex::Talk),
+}
+impl Talk {
+    /// `before` is the conversation to go on with. One that was held with the other program begins anew.
+    fn start(app: &App, session: Option<&Session>, before: &str) -> Result<Talk, End> {
+        let codex = before.strip_prefix("codex:");
+        if app.maker() == "codex" { codex::Talk::start(app, session, codex.unwrap_or("")).map(Talk::Codex) } else { claude::Talk::start(app, session, if codex.is_some() { "" } else { before }).map(Talk::Claude) }.map_err(End::Problem)
+    }
+    async fn say(&mut self, content: Vec<Value>) {
+        match self { Talk::Claude(talk) => talk.say(content).await, Talk::Codex(talk) => talk.say(content).await }
+    }
+    async fn turn(&mut self, session: Option<&Session>) -> Turn {
+        match self { Talk::Claude(talk) => talk.turn(session).await, Talk::Codex(talk) => talk.turn(session).await }
+    }
+}
+
 /// How often the second look may send a stage back.
 fn rounds(stage: &str) -> u32 {
     if stage == "shape" || stage == "texture" { 3 } else { 2 }
@@ -19,7 +38,7 @@ fn rounds(stage: &str) -> u32 {
 
 /// Goes round whenever something has changed, and every few seconds.
 pub async fn lead(app: Arc<App>) {
-    let mut asked = false;
+    let mut asked = "";
     let mut away = 0;
     loop {
         let _ = timeout(Duration::from_secs(4), app.stirred.notified()).await;
@@ -33,29 +52,31 @@ pub async fn lead(app: Arc<App>) {
         let all = app.all();
         let state = |session: &Arc<Session>| session.job(|job| job.state.clone()).unwrap_or_default();
         if !all.iter().any(|session| ["waiting", "making", "fixing"].contains(&state(session).as_str())) { continue }
+        let maker = app.maker();
+        let signed_in = || async { tokio::task::spawn_blocking(move || ai::signed_in(maker)).await.ok().flatten() };
         if let Some(trouble) = app.trouble() {
             let over = match trouble.kind {
-                "signin" => tokio::task::spawn_blocking(ai::signed_in).await.ok().flatten() == Some(true),
-                "missing" => ai::find("claude").is_some(),
-                "old" => ai::too_old().is_none(),
+                "signin" => signed_in().await == Some(true),
+                "missing" => ai::find(maker).is_some(),
+                "old" => ai::too_old(maker).is_none() && ai::version_of(maker).is_some_and(|version| version != trouble.text),
                 _ => trouble.until > 0 && trouble.until < now(),
             };
             if !over { continue }
             app.set_trouble(None);
         }
-        if ai::find("claude").is_none() {
+        if ai::find(maker).is_none() {
             app.set_trouble(Some(Trouble::new("missing", "", 0)));
             continue;
         }
-        if let Some(version) = ai::too_old().filter(|version| !app.old_is_fine(version)) {
+        if let Some(version) = ai::too_old(maker).filter(|version| !app.old_is_fine(version)) {
             app.set_trouble(Some(Trouble::new("old", version, 0)));
             continue;
         }
         // Once before the first start. Later a failed answer says so itself.
-        if !asked {
-            asked = true;
-            if tokio::task::spawn_blocking(ai::signed_in).await.ok().flatten() == Some(false) {
-                asked = false;
+        if asked != maker {
+            asked = maker;
+            if signed_in().await == Some(false) {
+                asked = "";
                 app.set_trouble(Some(Trouble::new("signin", "", 0)));
                 continue;
             }
@@ -113,7 +134,7 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
     let (mut lost, mut busy) = (0, 0);
     loop {
         let talk_before = session.job(|job| job.talk.clone()).map_err(End::Problem)?;
-        let mut talk = Talk::start(&session.app, Some(session), &talk_before).map_err(End::Problem)?;
+        let mut talk = Talk::start(&session.app, Some(session), &talk_before)?;
         let mut next = opening(session, !talk_before.is_empty());
         let mut idle = 0;
         loop {
@@ -146,7 +167,7 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
                     lost += 1;
                     if lost > 3 { return Err(End::Problem(if last.is_empty() { "@problem.lost".into() } else { last })) }
                     // This conversation cannot be gone on with. A new one finds everything on the desk.
-                    if lost > 1 || last.contains("No conversation") { let _ = session.job(|job| job.talk.clear()); }
+                    if lost > 1 || last.contains("No conversation") || last.contains("no rollout") { let _ = session.job(|job| job.talk.clear()); }
                     sleep(Duration::from_secs(2)).await;
                     break;
                 }
@@ -307,7 +328,7 @@ Be strict and fair. Name only what a person who loves such models would notice w
 
 Answer with nothing but this JSON:
 {{"good": true or false, "found": [{{"part": "the part", "saw": "what is wrong, in {language}, for the customer, one short plain sentence in the past tense, such as: The blade was too narrow.", "does": "what is done about it, in {language}, one short sentence, such as: Making it wider.", "fix": "for the modeller, in English: exactly what to do, with sizes in model pixels or proportions read off the pictures, and how far, so that the repair does not overshoot"}}]}}"#, about.join("\n"), language = lang::name())));
-    let mut talk = Talk::start(&session.app, None, "").map_err(End::Problem)?;
+    let mut talk = Talk::start(&session.app, None, "")?;
     talk.say(content).await;
     match talk.turn(None).await {
         Turn::Done(answer) => {

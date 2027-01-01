@@ -115,13 +115,26 @@ fn all(name: &str) -> Vec<PathBuf> {
     };
     folders.iter().flat_map(|folder| endings.iter().map(move |ending| folder.join(name).with_extension(ending))).filter(|file| file.is_file()).collect()
 }
+fn version(name: &str) -> Option<[u32; 3]> {
+    find(name).and_then(|file| VERSIONS.lock().unwrap().get(&file).copied())
+}
+pub fn version_of(name: &str) -> Option<String> {
+    version(name).map(|[a, b, c]| format!("{a}.{b}.{c}"))
+}
 pub fn programs(app: &App) -> Value {
-    let version = |name| find(name).and_then(|file| VERSIONS.lock().unwrap().get(&file).copied());
-    let shown = |name| version(name).map(|[a, b, c]| format!("{a}.{b}.{c}"));
     json!({
-        "claude": find("claude").is_some(), "codex": find("codex").is_some(), "custom": app.shell().join(" "),
-        "versions": { "claude": shown("claude"), "codex": shown("codex") }, "old": version("claude").is_some_and(|version| version < CURRENT),
+        "claude": find("claude").is_some(), "codex": find("codex").is_some(), "custom": app.shell().join(" "), "maker": app.maker(),
+        "versions": { "claude": version_of("claude"), "codex": version_of("codex") }, "old": too_old("claude").is_some(),
     })
+}
+/// Runs one of a program's own commands that only answer. Whether it went well, and what it said.
+pub fn ask(program: &Path, args: &[&str]) -> Option<(bool, String)> {
+    let mut command = std::process::Command::new(program);
+    command.args(args).envs(surroundings()).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let out = command.output().ok()?;
+    Some((out.status.success(), format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr))))
 }
 /// TOML literal string: no escapes, which keeps Windows paths and cmd.exe out of trouble.
 fn toml(value: &str) -> String {
@@ -131,13 +144,17 @@ fn toml(value: &str) -> String {
 pub fn installed(name: &str) -> Answer<PathBuf> {
     find(name).ok_or_else(|| lang::with("error.aiMissing", "name", name))
 }
-/// The version of Claude Code when it is too old for the current models.
-pub fn too_old() -> Option<String> {
-    let version = find("claude").and_then(|file| VERSIONS.lock().unwrap().get(&file).copied())?;
-    (version < CURRENT).then(|| version.map(|part| part.to_string()).join("."))
+/// The version of Claude Code when it is too old for the current models. Codex says so itself.
+pub fn too_old(name: &str) -> Option<String> {
+    (name == "claude" && version(name)? < CURRENT).then(|| version_of(name))?
 }
-/// Whether Claude Code has an account. None: it does not say, as old versions do not.
-pub fn signed_in() -> Option<bool> {
+/// Whether the program has an account. None: it does not say, as old versions do not.
+pub fn signed_in(name: &str) -> Option<bool> {
+    if name == "codex" {
+        if env::var_os("CODEX_API_KEY").is_some() { return Some(true) }
+        let (good, said) = ask(&find("codex")?, &["login", "status"])?;
+        return if good { Some(true) } else { said.contains("Not logged in").then_some(false) };
+    }
     let mut command = std::process::Command::new(find("claude")?);
     command.args(["auth", "status"]).envs(surroundings()).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
     #[cfg(windows)]
@@ -170,6 +187,33 @@ pub fn line_file(app: &App, session: &Session) -> Answer<String> {
     Ok(file.to_string_lossy().into_owned())
 }
 
+/// A line of the user's own settings in Codex, from above its first section.
+fn codex_setting(name: &str) -> Option<String> {
+    let folder = env::var_os("CODEX_HOME").map(PathBuf::from).or_else(|| Some(dirs::home_dir()?.join(".codex")))?;
+    let text = std::fs::read_to_string(folder.join("config.toml")).ok()?;
+    text.lines().take_while(|line| !line.trim_start().starts_with('[')).find_map(|line| {
+        let (key, value) = line.split_once('=')?;
+        let value = value.trim().trim_start_matches(['"', '\'']).split(['"', '\'']).next()?;
+        (key.trim() == name && !value.is_empty()).then(|| value.to_string())
+    })
+}
+pub fn codex_model() -> String {
+    codex_setting("model").unwrap_or_default()
+}
+/// The model that the user has chosen in Codex, and enough thought: left alone, Codex takes as little as it can.
+pub fn codex_choice() -> Vec<String> {
+    let effort = codex_setting("model_reasoning_effort").filter(|effort| ["xhigh", "max", "ultra"].contains(&effort.as_str())).unwrap_or_else(|| "high".into());
+    let mut all = vec![format!("model_reasoning_effort={}", toml(&effort))];
+    for name in ["model", "cli_auth_credentials_store"] { all.extend(codex_setting(name).map(|value| format!("{name}={}", toml(&value)))) }
+    all
+}
+/// Tells Codex where the session's tools are.
+pub fn codex_line(app: &App, session: &Session) -> Answer<Vec<String>> {
+    let env: Vec<String> = door(app, session).iter().map(|(name, value)| format!("{name}={}", toml(value))).collect();
+    Ok([("command", toml(&me()?)), ("args", "['mcp']".into()), ("env", format!("{{{}}}", env.join(","))), ("default_tools_approval_mode", toml("approve")), ("startup_timeout_sec", "60".into()), ("tool_timeout_sec", "180".into())]
+        .map(|(key, value)| format!("mcp_servers.blockbench.{key}={value}")).into())
+}
+
 /// Program and arguments for a session's terminal, for those who want to talk to the AI themselves.
 pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilder> {
     let mut command = match kind {
@@ -183,11 +227,16 @@ pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilde
             command
         }
         "codex" => {
-            let mut command = CommandBuilder::new(installed("codex")?);
-            let env: Vec<String> = door(app, session).iter().map(|(name, value)| format!("{name}={}", toml(value))).collect();
-            for (key, value) in [("command", toml(&me()?)), ("args", "['mcp']".into()), ("env", format!("{{{}}}", env.join(","))), ("default_tools_approval_mode", toml("approve")), ("tool_timeout_sec", "180".into())] {
-                command.args(["-c".into(), format!("mcp_servers.blockbench.{key}={value}")]);
-            }
+            let program = installed("codex")?;
+            let mut command = CommandBuilder::new(&program);
+            // Here too only our server: the user may have set up another one, which talks to the Blockbench on the desktop.
+            let others = ask(&program, &["mcp", "list", "--json"]).and_then(|(_, said)| serde_json::from_str::<Value>(&said[said.find('[')?..=said.rfind(']')?]).ok());
+            let names = others.iter().flat_map(|all| all.as_array().into_iter().flatten()).filter_map(|one| one["name"].as_str());
+            let mut lines: Vec<String> = names.filter(|name| !name.contains(['.', '='])).map(|name| format!("mcp_servers.{name}.enabled=false")).collect();
+            lines.extend(codex_line(app, session)?.iter().map(|line| line.replacen(".blockbench.", ".blockwebai.", 1)));
+            lines.extend(codex_choice());
+            lines.push("project_doc_max_bytes=200000".into());
+            for line in lines { command.args(["-c", &line]) }
             command.arg(START);
             command
         }
@@ -205,10 +254,11 @@ pub fn command(kind: &str, app: &App, session: &Session) -> Answer<CommandBuilde
     dressed(&mut command);
     Ok(command)
 }
-/// Signing in and updating: Claude Code's own commands, in a terminal the user can look into.
-pub fn helper(app: &App, args: [&str; 2]) -> Answer<CommandBuilder> {
-    let mut command = CommandBuilder::new(installed("claude")?);
-    command.args(args.into_iter().filter(|arg| !arg.is_empty()));
+/// Signing in and updating: the program's own commands, in a terminal the user can look into.
+pub fn helper(app: &App, what: &str) -> Answer<CommandBuilder> {
+    let maker = app.maker();
+    let mut command = CommandBuilder::new(installed(maker)?);
+    command.args(match (what, maker) { ("update", _) => vec!["update"], (_, "codex") => vec!["login"], _ => vec!["auth", "login"] });
     command.cwd(&app.program);
     dressed(&mut command);
     Ok(command)

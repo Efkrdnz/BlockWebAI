@@ -148,7 +148,7 @@ function oldDesk() {
 	const place = (slot) => ({ slot, ai: 'claude', stage: 'shape', approved: {}, waiting: null, notes: [], log: [] });
 	writeFileSync(join(folder, 'desk.json'), JSON.stringify({ v: 1, id: 'old-desk-1', name: 'Old desk', brief: 'make this', target: '', inOrder: true, created: 1, changed: 2, refs: [], chosen: 'A', sessions: ['A', 'B', 'C'].map(place) }));
 }
-const install = () => (copyFileSync(join(root, 'tests/claude.cjs'), join(bin, 'claude')), chmodSync(join(bin, 'claude'), 0o755));
+const install = (name = 'claude') => (copyFileSync(join(root, 'tests/claude.cjs'), join(bin, name)), chmodSync(join(bin, name), 0o755));
 before(async () => {
 	mkdirSync(join(home, '.program'), { recursive: true });
 	// Says what it was given, repeats what it hears, and ends when told.
@@ -465,6 +465,36 @@ test("only the model's own AI gets in, and it keeps to the order", { skip: windo
 	await me.call('stop', id);
 	await reaches(id, 'stopped');
 	ids.push(id);
+});
+
+test('with Codex the same steps and the same second look', { skip: windows || RUN.length > 0 }, async () => {
+	const kind = (wanted) => me.until(({ trouble }) => (trouble?.kind ?? null) === wanted, `trouble: ${wanted}`);
+	install('codex');
+	rmSync(join(bin, 'claude'));
+	await me.call('tryAgain');
+	assert.equal((await me.call('state')).programs.maker, 'codex', 'whichever is there');
+	await me.call('settings', { quick: false, ask: 'never' });
+	mood({ picky: true, out: true });
+	const from = seen().length;
+	const id = await me.call('describe', 'a bone axe with a green gem', {});
+	await kind('signin');
+	await me.call('signIn');
+	await me.until(({ trouble }) => trouble?.kind !== 'signin', 'signed in');
+	mood({ picky: true, trouble: { text: 'You’ve hit your usage limit. Upgrade to Pro or try again at 4:04 PM.' } });
+	assert.match((await kind('limit')).trouble.text, /4:04/);
+	mood({ picky: true });
+	await me.call('tryAgain');
+	const done = await reaches(id, 'done', 60_000);
+	assert.ok(done.lines?.shape?.length, 'the second look has sent the shape back');
+	const asked = seen().slice(from).filter((line) => line.codex);
+	const built = asked.filter(({ codex }) => codex.some((arg) => arg.startsWith('mcp_servers.')));
+	assert.ok(built.at(-1).codex.includes('resume'), 'one conversation');
+	assert.match(built[0].guide, /Your tools in Codex/);
+	assert.ok(asked.filter((line) => !built.includes(line)).every(({ pictures, guide }) => pictures.length > 1 && !guide), 'the second look sees pictures and no guide');
+	assert.ok(asked.every(({ codex }) => codex.includes("model_reasoning_effort='high'")));
+	install();
+	rmSync(join(bin, 'codex'));
+	await me.call('tryAgain');
 });
 
 test('Blockbench reaches its own folders only', { skip: windows || RUN.length > 0 }, async () => {

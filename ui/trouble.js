@@ -4,7 +4,7 @@ import { date, t } from './lang.js';
 import { line } from './net.js';
 import { Screen } from './terminal.js';
 
-const SETUP = 'https://code.claude.com/docs/en/setup';
+const SETUP = { claude: 'https://code.claude.com/docs/en/setup', codex: 'https://developers.openai.com/codex/cli' };
 const again = (name = 'trouble.again') => h('button', { onclick: () => quietly(ask('tryAgain')) }, t(name));
 const clock = (at) => date(at, { hour: '2-digit', minute: '2-digit', ...(at - Date.now() > 20 * 3600_000 ? { day: 'numeric', month: 'long' } : {}) });
 
@@ -14,11 +14,15 @@ export function strip(state, settings) {
 	const { local } = line.device;
 	if (!trouble) return null;
 	const { kind, text, until } = trouble;
+	const { maker } = state.programs;
+	const way = (name) => h('a.button', { href: SETUP[name], target: '_blank', rel: 'noreferrer' }, t(name === 'codex' ? 'trouble.installCodex' : 'trouble.install'));
+	// Codex says in its own words when there is room again.
+	const [, room] = /try again at (.+?)\.?$/i.exec(text) ?? [];
 	const what = {
-		missing: () => [t('trouble.missing'), t(local ? 'trouble.missingAbout' : 'trouble.atComputer'), local ? [h('a.button', { href: SETUP, target: '_blank', rel: 'noreferrer' }, t('trouble.install')), again('trouble.installed')] : null],
-		old: () => [t('trouble.old', { version: text }), t(local ? 'trouble.oldAbout' : 'trouble.atComputer'), local ? [h('button', { onclick: () => helper(state, 'update') }, t('trouble.update')), h('button', { onclick: () => quietly(ask('oldIsFine')) }, t('trouble.oldIsFine'))] : null],
+		missing: () => [t('trouble.missing'), t(local ? 'trouble.missingAbout' : 'trouble.atComputer'), local ? [...(maker === 'codex' ? [way('codex')] : [way('claude'), way('codex')]), again('trouble.installed')] : null],
+		old: () => [t('trouble.old', { version: text }), t(local ? 'trouble.oldAbout' : 'trouble.atComputer'), local ? [h('button', { onclick: () => helper(state, 'update') }, t('trouble.update')), maker === 'codex' ? null : h('button', { onclick: () => quietly(ask('oldIsFine')) }, t('trouble.oldIsFine'))] : null],
 		signin: () => [t('trouble.signin'), t(local ? 'trouble.signinAbout' : 'trouble.atComputer'), local ? h('button', { onclick: () => helper(state, 'signin') }, t('trouble.signinGo')) : null],
-		limit: () => [t('trouble.limit'), until ? t('trouble.limitUntil', { time: clock(until) }) : t('trouble.limitAbout'), again()],
+		limit: () => [t('trouble.limit'), maker === 'codex' ? (room ? t('trouble.limitRoom', { time: room }) : t('trouble.limitAbout')) : until ? t('trouble.limitUntil', { time: clock(until) }) : t('trouble.limitAbout'), again()],
 		busy: () => [t('trouble.busy'), t('trouble.busyAbout'), again()],
 		model: () => [t('trouble.model', { model: state.settings.model }), t('trouble.modelAbout'), h('button', { onclick: settings }, t('trouble.modelGo'))],
 	}[kind]();

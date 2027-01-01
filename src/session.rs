@@ -772,10 +772,10 @@ impl Session {
         self.changed();
         Ok(())
     }
-    /// Claude Code reads the one, Codex the other. Only in this folder: the user's own settings and skills stay as they are.
+    /// Claude Code reads the one, Codex the other, with what is different about its hands and eyes. Only in this folder: the user's own settings and skills stay as they are.
     pub fn write_guide(&self) -> Answer<()> {
         let guide = format!("{GUIDE}\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or(""));
-        for name in ["CLAUDE.md", "AGENTS.md"] { fs::write(self.folder.join(name), &guide).map_err(crate::util::say(t("error.sessionFolder")))? }
+        for (name, first) in [("CLAUDE.md", ""), ("AGENTS.md", CODEX)] { fs::write(self.folder.join(name), format!("{first}{guide}")).map_err(crate::util::say(t("error.sessionFolder")))? }
         Ok(())
     }
 
@@ -857,6 +857,27 @@ fn outline(file: &Value) -> Value {
 /// How long Blockbench may be busy with one thing before it counts as stuck.
 const PATIENCE: Duration = Duration::from_secs(60);
 
+/// Codex runs tools out of a little program. What they show stays in there, unseen, unless that program passes it on.
+const CODEX: &str = r#"# Your tools in Codex
+
+The tools of the "blockbench" server are all you have and all you need. Where you call tools through `exec`, they are
+`tools.mcp__blockbench__desk_task(..)` and so on; those of a server called "blockwebai" are the same ones. Their pictures
+reach your eyes ONLY when your code passes them on. Call every tool this way:
+
+```js
+// @exec: {"yield_time_ms": 120000, "max_output_tokens": 30000}
+const see = (r) => { for (const c of r.content) c.type === "image" ? image(c) : text(c.text); };
+see(await tools.mcp__blockbench__bb_look({}));
+```
+
+- You work with your eyes. After every build and every painting, look, and say to yourself what is weak in what you see
+  before you go on. A model that nobody has looked at is a bad model.
+- To read a tool's whole description and arguments: text(ALL_TOOLS.find((t) => t.name === "mcp__blockbench__bb_build").description).
+  Do that once for each tool before its first use: bb_build, bb_look, bb_paint, desk_script, desk_paint, desk_submit.
+- Never end your answer with a plan or a question. Work until the stage is handed in with desk_submit.
+- Take the time it needs. A rich weapon is 150 to 400 cubes and dozens of calls. Ten boxes with a colour are not a result.
+
+"#;
 const GUIDE: &str = r#"# Modelling desk
 
 You turn a picture or a few words into a finished Minecraft model, alone. The user has given it to you and does something

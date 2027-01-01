@@ -29,13 +29,15 @@ struct Settings {
     film: film::Choice,
     /// An old Claude Code the user wants to keep.
     old_is_fine: String,
+    /// Who builds: claude or codex. Empty: whichever is there.
+    maker: String,
     /// What “Terminal” starts, program and arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
     shell: Option<Vec<String>>,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { network: false, language: String::new(), model: None, quick: false, many: 2, ask: "never".into(), made: WAYS[0].into(), folder: String::new(), expert: false, film: film::Choice::default(), old_is_fine: String::new(), shell: None }
+        Settings { network: false, language: String::new(), model: None, quick: false, many: 2, ask: "never".into(), made: WAYS[0].into(), folder: String::new(), expert: false, film: film::Choice::default(), old_is_fine: String::new(), maker: String::new(), shell: None }
     }
 }
 pub struct Client {
@@ -124,6 +126,15 @@ impl App {
         let own = self.setting(|settings| settings.shell.clone()).filter(|shell| !shell.is_empty());
         own.unwrap_or_else(|| vec![if cfg!(windows) { "powershell.exe".into() } else { std::env::var("SHELL").unwrap_or("/bin/sh".into()) }])
     }
+    /// The program that builds and that looks.
+    pub fn maker(&self) -> &'static str {
+        match self.setting(|settings| settings.maker.clone()).as_str() {
+            "claude" => "claude",
+            "codex" => "codex",
+            _ if ai::find("claude").is_none() && ai::find("codex").is_some() => "codex",
+            _ => "claude",
+        }
+    }
     pub fn model(&self) -> String {
         self.setting(|settings| settings.model.clone()).unwrap_or_else(|| "opus".into())
     }
@@ -147,6 +158,7 @@ impl App {
             if let Some(many) = change["many"].as_u64() { settings.many = many.clamp(1, 4) as usize }
             if let Some(ask) = one("ask", &["never", "paint", "step"]) { settings.ask = ask }
             if let Some(made) = one("made", &WAYS) { settings.made = made }
+            if let Some(maker) = one("maker", &["claude", "codex"]) { settings.maker = maker }
             if let Some(expert) = change["expert"].as_bool() { settings.expert = expert }
             if let Some(model) = change["model"].as_str() { settings.model = Some(if ai::MODELS.contains(&model) { model.into() } else { "own".into() }) }
         });
@@ -163,20 +175,21 @@ impl App {
         if changed { self.refresh() }
         if trouble.is_none() { self.stirred.notify_one() }
     }
-    /// Starts one of Claude Code's own commands because the user has pressed the button for it.
-    fn help(self: &Arc<Self>, what: &'static str, args: [&str; 2]) -> Answer<()> {
-        let command = ai::helper(self, args)?;
+    /// Starts one of the program's own commands because the user has pressed the button for it.
+    fn help(self: &Arc<Self>, what: &'static str) -> Answer<()> {
+        let command = ai::helper(self, what)?;
+        let maker = self.maker();
         self.helper.lock().unwrap().end();
         *self.helping.lock().unwrap() = what;
         let app = self.clone();
         ai::start(self, "helper", &self.helper, command, Size { cols: 90, rows: 20 }, move |_| {
             *app.helping.lock().unwrap() = "";
             ai::ask_versions();
-            let over = match app.trouble().map(|trouble| trouble.kind) {
-                Some("signin") => ai::signed_in() != Some(false),
-                Some("old") => ai::too_old().is_none(),
+            let over = app.trouble().is_some_and(|trouble| match trouble.kind {
+                "signin" => ai::signed_in(maker) != Some(false),
+                "old" => ai::too_old(maker).is_none() && ai::version_of(maker).is_some_and(|version| version != trouble.text),
                 _ => false,
-            };
+            });
             if over { app.set_trouble(None) } else { app.refresh() }
         })?;
         self.refresh();
@@ -453,6 +466,7 @@ impl App {
             }
             "settings" => {
                 self.configure(&args[0])?;
+                if args[0]["maker"].is_string() { self.set_trouble(None) }
                 if args[0]["model"].is_string() && self.trouble().is_some_and(|trouble| trouble.kind == "model") { self.set_trouble(None) }
                 self.refresh();
                 self.stirred.notify_one();
@@ -490,10 +504,11 @@ impl App {
                 open::that_detached(folder).map_err(say(t("error.folder")))?;
             }
 
-            "signIn" => self.help("signin", ["auth", "login"])?,
-            "update" => self.help("update", ["update", ""])?,
+            "signIn" => self.help("signin")?,
+            "update" => self.help("update")?,
             "oldIsFine" => {
-                self.change_settings(|settings| settings.old_is_fine = ai::too_old().unwrap_or_default());
+                let version = ai::too_old(self.maker()).unwrap_or_default();
+                self.change_settings(|settings| settings.old_is_fine = version);
                 self.set_trouble(None);
             }
             // The user has done something about it. If it was not enough, the next answer says so.

@@ -10,7 +10,7 @@ use tokio::{io::{AsyncBufReadExt, AsyncWriteExt, BufReader}, process::{Child, Ch
 pub struct Trouble {
     /// missing, old, signin, limit, busy, model
     pub kind: &'static str,
-    /// What Claude Code itself said.
+    /// What the program itself said.
     pub text: String,
     /// When it is worth trying again, in milliseconds. 0: when the user has done something.
     pub until: u64,
@@ -35,8 +35,8 @@ pub struct Talk {
 }
 
 /// Longer than any single step of the engine or of thinking.
-const SILENCE: Duration = Duration::from_secs(20 * 60);
-const MINUTE: u64 = 60_000;
+pub const SILENCE: Duration = Duration::from_secs(20 * 60);
+pub const MINUTE: u64 = 60_000;
 
 pub fn words(text: impl Into<String>) -> Value {
     json!({ "type": "text", "text": text.into() })

@@ -41,7 +41,7 @@ test('every text that is used exists, and every text is used', () => {
 		// t(`place.approve.${stage}`) and format!("@step.{name}")
 		for (const [, start] of text.matchAll(/[`"]@?([a-z]+\.(?:\w+\.)?)\$?\{/g)) starts.add(start);
 	}
-	const unused = Object.keys(languages.en).filter((key) => !used.has(key) && ![...starts].some((start) => key.startsWith(start)));
+	const unused = Object.keys(languages.en).map((key) => key.replace(/\.codex$/, '')).filter((key) => !used.has(key) && ![...starts].some((start) => key.startsWith(start)));
 	assert.deepEqual(unused, []);
 });
 

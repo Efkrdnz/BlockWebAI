@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Stands in for Claude Code in the tests: understands the same arguments, speaks the same lines, and builds a “model” by a
+// Stands in for Claude Code in the tests, and for Codex when it is called that: understands the same arguments, speaks the same lines, and builds a “model” by a
 // fixed plan. What it should pretend is in $STANDIN/mood.json, what it was asked goes to $STANDIN/seen.jsonl.
 const { spawn } = require('node:child_process');
 const { appendFileSync, existsSync, readFileSync, writeFileSync } = require('node:fs');
-const { join } = require('node:path');
+const { basename, join } = require('node:path');
 const { createInterface } = require('node:readline');
 
 const place = process.env.STANDIN;
@@ -11,12 +11,18 @@ const mood = () => (existsSync(join(place, 'mood.json')) ? JSON.parse(readFileSy
 const args = process.argv.slice(2);
 const after = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : null);
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const say = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
+let say = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 const seen = (what) => appendFileSync(join(place, 'seen.jsonl'), `${JSON.stringify(what)}\n`);
 
-if (args[0] === '--version') return void console.log(`${mood().version ?? '2.1.999'} (Claude Code)`);
+/** Codex: its own words for the same things. */
+const codex = basename(process.argv[1]) === 'codex';
+const KNOWS = ['shell_tool', 'apps', 'multi_agent', 'something_else'];
+
+if (args[0] === '--version') return void console.log(codex ? 'codex-cli 0.999.0' : `${mood().version ?? '2.1.999'} (Claude Code)`);
+if (codex && args.join(' ') === 'features list') return void console.log(KNOWS.map((name) => `${name}    stable    true`).join('\n'));
+if (codex && args.join(' ') === 'login status') return void (mood().out ? (console.error('Not logged in'), (process.exitCode = 1)) : console.error('Logged in using ChatGPT'));
 if (args[0] === 'auth' && args[1] === 'status') return void console.log(JSON.stringify({ loggedIn: !mood().out }));
-if (args[0] === 'auth' && args[1] === 'login') {
+if ((args[0] === 'auth' && args[1] === 'login') || (codex && args[0] === 'login')) {
 	console.log('Opening browser to sign in');
 	setTimeout(() => (writeFileSync(join(place, 'mood.json'), JSON.stringify({ ...mood(), out: false })), process.exit(0)), 300);
 	return;
@@ -27,8 +33,7 @@ if (args[0] === 'update') return void writeFileSync(join(place, 'mood.json'), JS
 class Tools {
 	next = 1;
 	waiting = new Map();
-	constructor(file) {
-		const { command, args, env } = JSON.parse(readFileSync(file, 'utf8')).mcpServers.blockbench;
+	constructor({ command, args, env }) {
 		this.child = spawn(command, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'inherit'] });
 		createInterface({ input: this.child.stdout }).on('line', (line) => {
 			const { id, result } = JSON.parse(line);
@@ -99,7 +104,30 @@ async function turn(tools, text, count) {
 	say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Handed in.' }] } });
 	say({ type: 'result', is_error: false, result: 'Handed in.' });
 }
-const tools = after('--mcp-config') && new Tools(after('--mcp-config'));
+if (codex) return void (async () => {
+	const settings = Object.fromEntries(args.flatMap((arg, n) => (args[n - 1] === '-c' ? [[arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1).replace(/^['"]|['"]$/g, '')]] : [])));
+	const odd = Object.keys(settings).find((key) => key.startsWith('features.') && !KNOWS.includes(key.slice(9)));
+	if (odd || args[0] !== 'exec') return void (console.error(`Error: unknown configuration field \`${odd ?? args[0]}\``), (process.exitCode = 1));
+	let text = '';
+	for await (const piece of process.stdin) text += piece;
+	const id = args[1] === 'resume' ? args[2] : `thread-${process.pid}`;
+	const pictures = args.filter((_, n) => args[n - 1] === '-i');
+	seen({ codex: args, text, pictures: pictures.map((file) => readFileSync(file).length), guide: existsSync('AGENTS.md') ? readFileSync('AGENTS.md', 'utf8').slice(0, 200) : null });
+	const env = Object.fromEntries([...(settings['mcp_servers.blockbench.env'] ?? '').matchAll(/(\w+)='([^']*)'/g)].map(([, name, value]) => [name, value]));
+	const tools = settings['mcp_servers.blockbench.command'] && new Tools({ command: settings['mcp_servers.blockbench.command'], args: ['mcp'], env });
+	const plain = say;
+	say = (event) => {
+		if (event.type !== 'result') return;
+		if (event.is_error) return plain({ type: 'turn.failed', error: { message: event.result } });
+		plain({ type: 'item.completed', item: { id: 'item_0', type: 'agent_message', text: event.result } });
+		plain({ type: 'turn.completed', usage: {} });
+	};
+	plain({ type: 'thread.started', thread_id: id });
+	plain({ type: 'turn.started' });
+	await turn(tools, text, pictures.length);
+	tools?.child.kill();
+})();
+const tools = after('--mcp-config') && new Tools(JSON.parse(readFileSync(after('--mcp-config'), 'utf8')).mcpServers.blockbench);
 seen({ args });
 say({ type: 'system', subtype: 'init', session_id: after('--resume') ?? `talk-${process.pid}`, model: 'stand-in', mcp_servers: tools ? [{ name: 'blockbench', status: 'connected' }] : [] });
 (async () => {

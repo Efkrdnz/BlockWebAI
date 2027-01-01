@@ -26,8 +26,8 @@ pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite
         // Made from the saved version alone: it needs neither Blockbench nor the engine.
         if session.running.load(std::sync::atomic::Ordering::SeqCst) { return Err(t("error.stillWorking")) }
         let content = session.version(session.current().ok_or_else(|| t("error.noModel"))?)?;
-        let (model, name, folder) = (session.id.clone(), name_of(name), folder.to_path_buf());
-        return tokio::task::spawn_blocking(move || crate::plain::export(&content, &model, &name, mod_root(&folder).as_deref(), &folder, overwrite)).await.map_err(|error| error.to_string())?;
+        let (model, name, folder, version) = (session.id.clone(), name_of(name), folder.to_path_buf(), made.version().to_string());
+        return tokio::task::spawn_blocking(move || crate::plain::export(&content, &model, &name, &version, mod_root(&folder).as_deref(), &folder, overwrite)).await.map_err(|error| error.to_string())?;
     }
     if session.app.window().is_none() { return Err(t("trouble.window")) }
     let _hold = session.hold();

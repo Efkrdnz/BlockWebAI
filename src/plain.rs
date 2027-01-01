@@ -1,17 +1,18 @@
-//! A finished item for NeoForge 1.21.4 without any other mod. The game's own item models turn a cube around one axis only
+//! A finished item for the game without any other mod. The game's own item models turn a cube around one axis only
 //! and stand still, so the item brings its drawing along: AnimatedWeapons.java, one file for the whole mod, reads
 //! weapon.json and texture.png. Here both are made from the .bbmodel, and everything is put into the mod.
-use crate::{lang::{t, with}, script, store::WAYS, util::{Answer, from_url, hash, save, say}};
+use crate::{kit, lang::{t, with}, script, util::{Answer, from_url, hash, save, say}};
 use image::{ImageFormat, RgbaImage};
 use serde_json::{Map, Value, json};
 use std::{collections::HashMap, fs, io::Cursor, path::{Path, PathBuf}};
 
-const RENDERER: &str = include_str!("AnimatedWeapons.java");
-/// How its first line reads, before it knows the package it lies in.
-const PACKAGE: &str = "package com.example.yourmod.client;";
-pub const MINECRAFT: &str = "1.21.4";
-/// Wherever such an item cannot be: what the model becomes instead.
-pub const INSTEAD: &str = WAYS[0];
+/// The games there is a renderer for. The files beside it are the same for all of them.
+const GAMES: [(&str, &str, &str); 3] = [("1.21.1", "neoforge", "NeoForge"), ("1.21.4", "neoforge", "NeoForge"), ("1.20.1", "forge", "Forge")];
+/// The renderer knows the package it lies in.
+fn renderer(loader: &str, minecraft: &str, package: &str) -> String {
+    let text = kit::renderer(&format!("{loader}-{minecraft}"));
+    format!("package {package};\n{}", text.split_once('\n').map_or("", |(_, rest)| rest))
+}
 
 type Point = [f64; 3];
 /// Three rows of four: a turn and a shift.
@@ -509,18 +510,22 @@ fn ours(folder: &Path, model: &str) -> bool {
 }
 
 /// Writes the item into the mod that `root` is, or for somebody without one side by side into `folder`. `model` names
-/// whose item it is. Answers as keep::export does.
-pub fn export(content: &str, model: &str, name: &str, root: Option<&Path>, folder: &Path, overwrite: bool) -> Answer {
+/// whose item it is, `version` the game it was made for; a mod for another one of them gets its own. Answers as keep::export does.
+pub fn export(content: &str, model: &str, name: &str, version: &str, root: Option<&Path>, folder: &Path, overwrite: bool) -> Answer {
     let about = root.map(mod_of).unwrap_or_default();
-    if let Some(other) = about.loader.filter(|loader| *loader != "neoforge").or(about.minecraft.as_deref().filter(|version| *version != MINECRAFT)) { return Err(with("plain.otherGame", "game", other)) }
-    if root.is_some() && about.minecraft.is_none() && !overwrite { return Ok(json!({ "exists": crate::lang::t("plain.unknownGame") })) }
+    let wanted = about.minecraft.as_deref().unwrap_or(version);
+    let Some((minecraft, loader, game)) = GAMES.into_iter().find(|(known, loader, _)| *known == wanted && about.loader.is_none_or(|own| own == *loader)) else {
+        return Err(with("plain.otherGame", "game", format!("{} {}", about.loader.unwrap_or("Minecraft"), about.minecraft.as_deref().unwrap_or("")).trim()))
+    };
+    let game = format!("{game} {minecraft}");
+    if root.is_some() && about.minecraft.is_none() && !overwrite { return Ok(json!({ "exists": with("plain.unknownGame", "game", &game) })) }
     let id = about.id.unwrap_or_else(|| root.map_or("my_mod".into(), |root| crate::keep::name_of(&root.file_name().unwrap_or_default().to_string_lossy())));
     let weapon = convert(&serde_json::from_str(content).map_err(|error| error.to_string())?)?;
     let package = format!("{}.client", about.package.unwrap_or_else(|| format!("com.example.{}", id.replace('-', "_"))));
     let (sources, assets) = root.map_or((folder.to_path_buf(), folder.join("assets")), |root| (root.join("src/main/java").join(package.replace('.', "/")), root.join("src/main/resources/assets")));
     let (root, assets) = (root.unwrap_or(folder), assets.join(&id));
     let place = assets.join("animated_weapons").join(name);
-    let readme = readme(&id, name, &package);
+    let readme = readme(&id, name, &package, &game);
     let mut data = weapon.data;
     data.insert("made".into(), json!({ "by": "BlockWebAI", "model": model, "seal": seal(&data, &weapon.texture, &readme) }));
 
@@ -528,23 +533,23 @@ pub fn export(content: &str, model: &str, name: &str, root: Option<&Path>, folde
     let mut there = vec![];
     if !ours(&place, model) { there.extend(files.iter().filter(|(path, data, _)| path.exists() && fs::read(path).ok().as_ref() != Some(data)).map(|(path, ..)| path.clone())) }
     // One renderer draws all items of the mod. One that is there may be newer or changed by hand, and it is left alone.
-    let renderer = java(&root.join("src/main/java")).into_iter().chain([sources.join("AnimatedWeapons.java")]).filter(|path| path.ends_with("AnimatedWeapons.java") && path.is_file()).collect::<Vec<_>>();
+    let known = java(&root.join("src/main/java")).into_iter().chain([sources.join("AnimatedWeapons.java")]).filter(|path| path.ends_with("AnimatedWeapons.java") && path.is_file()).collect::<Vec<_>>();
     let mut notes = weapon.notes;
-    if let Some(known) = renderer.iter().find(|path| read(path.to_path_buf()).contains("\"animated_weapons\"")) {
+    if let Some(known) = known.iter().find(|path| read(path.to_path_buf()).contains("\"animated_weapons\"")) {
         notes.push(format!("The renderer was there already and stays as it is: {}", short(root, known)));
     } else {
         let path = sources.join("AnimatedWeapons.java");
         if path.exists() { there.push(path.clone()) }
-        files.push((path, RENDERER.replacen(PACKAGE, &format!("package {package};"), 1).into_bytes(), "draws the item, once for the whole mod"));
+        files.push((path, renderer(loader, minecraft, &package).into_bytes(), "draws the item, once for the whole mod"));
     }
     if !there.is_empty() && !overwrite { return Ok(json!({ "exists": format!("These files were changed by hand or come from elsewhere: {}", there.iter().map(|path| short(root, path)).collect::<Vec<_>>().join(", ")) })) }
     // The game looks for these and says in its log when they are missing. They are not drawn, so somebody's own stay.
     let nothing = json!({ "model": { "type": "minecraft:model", "model": format!("{id}:item/{name}") } });
     let crumbs = json!({ "textures": { "particle": "minecraft:block/iron_block" } });
-    for (path, data, what) in [(assets.join(format!("items/{name}.json")), nothing, "the item, for the game's list"), (assets.join(format!("models/item/{name}.json")), crumbs, "the crumbs when it breaks")] {
+    for (path, data, what) in [(minecraft == "1.21.4").then(|| (assets.join(format!("items/{name}.json")), nothing, "the item, for the game's list")), Some((assets.join(format!("models/item/{name}.json")), crumbs, "the crumbs when it breaks"))].into_iter().flatten() {
         if !path.exists() { files.push((path, format!("{data:#}\n").into_bytes(), what)) }
     }
-    let mut said = format!("Written for NeoForge {MINECRAFT}, without any other mod.\n{}/", root.display());
+    let mut said = format!("Written for {game}, without any other mod.\n{}/", root.display());
     for (path, data, what) in files {
         let old = fs::read(&path).ok();
         fs::create_dir_all(path.parent().unwrap_or(root)).map_err(say(t("error.fileSave")))?;
@@ -557,9 +562,15 @@ pub fn export(content: &str, model: &str, name: &str, root: Option<&Path>, folde
 fn short(root: &Path, path: &Path) -> String {
     path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
 }
-fn readme(id: &str, name: &str, package: &str) -> String {
+fn readme(id: &str, name: &str, package: &str, game: &str) -> String {
     let constant = name.to_uppercase().replace(['-', '.'], "_");
-    format!(r#"{name}: an item for NeoForge {MINECRAFT}, no other mod needed
+    let code = match game.rsplit(' ').next() {
+        Some("1.20.1") => format!("   public static final DeferredRegister<Item> ITEMS = DeferredRegister.create(ForgeRegistries.ITEMS, \"{id}\");\n   public static final RegistryObject<Item> {constant} =\n       ITEMS.register(\"{name}\", () -> new SwordItem(Tiers.NETHERITE, 3, -2.4F, new Item.Properties()));"),
+        Some("1.21.1") => format!("   public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(\"{id}\");\n   public static final DeferredItem<SwordItem> {constant} =\n       ITEMS.register(\"{name}\", () -> new SwordItem(Tiers.NETHERITE, new Item.Properties().attributes(SwordItem.createAttributes(Tiers.NETHERITE, 3, -2.4F))));"),
+        _ => format!("   public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems(\"{id}\");\n   public static final DeferredItem<SwordItem> {constant} =\n       ITEMS.registerItem(\"{name}\", p -> new SwordItem(ToolMaterial.NETHERITE, 3, -2.4F, p));"),
+    };
+    let tag = if game.ends_with("1.20.1") { String::new() } else { format!("\n   For sword enchantments add \"{id}:{name}\" to data/minecraft/tags/item/swords.json.") };
+    format!(r#"{name}: an item for {game}, no other mod needed
 
 1. Files
    assets/{id}/animated_weapons/{name}/   weapon.json and texture.png
@@ -569,17 +580,14 @@ fn readme(id: &str, name: &str, package: &str) -> String {
 
 2. Register the item, with the same name as the folder:
 
-   public static final DeferredRegister.Items ITEMS = DeferredRegister.createItems("{id}");
-   public static final DeferredItem<SwordItem> {constant} =
-       ITEMS.registerItem("{name}", p -> new SwordItem(ToolMaterial.NETHERITE, 3, -2.4F, p));
+{code}
 
    and in the constructor of your mod:   ITEMS.register(modBus);
 
    Any other item class works as well. Nothing else has to be registered: the renderer finds the item by its name.
 
 Good to know
-   The name in the game comes from assets/{id}/lang/en_us.json:   "item.{id}.{name}": "..."
-   For sword enchantments add "{id}:{name}" to data/minecraft/tags/item/swords.json.
+   The name in the game comes from assets/{id}/lang/en_us.json:   "item.{id}.{name}": "..."{tag}
    You see nothing? Look for "AnimatedWeapons" in logs/latest.log. It lists what it has found, or what is missing.
 "#)
 }
@@ -718,7 +726,7 @@ mod tests {
         write("src/main/java/org/forge/steel/Steel.java", "package org.forge.steel;\n\n@Mod(Steel.ID)\npublic class Steel {}\n");
         assert_eq!(mod_of(&root), Mod { id: Some("old_steel".into()), loader: Some("neoforge"), minecraft: Some("1.21.4".into()), package: Some("org.forge.steel".into()) });
         let content = model().to_string();
-        let go = |model: &str, overwrite| export(&content, model, "test_blade", Some(&root), &root, overwrite).unwrap();
+        let go = |model: &str, overwrite| export(&content, model, "test_blade", "1.21.1", Some(&root), &root, overwrite).unwrap();
         let done = go("one", false);
         let assets = "src/main/resources/assets/old_steel";
         assert_eq!(crate::keep::listed(&done), [&format!("{assets}/animated_weapons/test_blade/weapon.json"), &format!("{assets}/animated_weapons/test_blade/texture.png"), &format!("{assets}/animated_weapons/test_blade/readme.txt"), "src/main/java/org/forge/steel/client/AnimatedWeapons.java", &format!("{assets}/items/test_blade.json"), &format!("{assets}/models/item/test_blade.json")]);
@@ -736,12 +744,13 @@ mod tests {
         assert!(go("one", false)["exists"].as_str().unwrap().contains("texture.png"));
         assert_eq!(read(root.join(assets).join("animated_weapons/test_blade/texture.png")), "by hand");
         assert!(go("one", true)["exists"].is_null() && go("one", false)["exists"].is_null());
-        write("gradle.properties", "mod_id=old_steel\nminecraft_version=1.21.1\n");
-        assert!(export(&content, "one", "test_blade", Some(&root), &root, true).unwrap_err().contains("1.21.1"));
+        write("gradle.properties", "mod_id=old_steel\nminecraft_version=1.20.4\n");
+        assert!(export(&content, "one", "test_blade", "1.21.1", Some(&root), &root, true).unwrap_err().contains("1.20.4"));
         // Without a mod the files lie side by side.
         let loose = root.join("loose");
         fs::create_dir_all(&loose).unwrap();
-        export(&content, "one", "test_blade", None, &loose, true).unwrap();
+        let said = export(&content, "one", "test_blade", "1.21.1", None, &loose, true).unwrap();
+        assert!(said["said"].as_str().unwrap().contains("NeoForge 1.21.1") && !loose.join("assets/my_mod/items").exists());
         assert!(loose.join("AnimatedWeapons.java").is_file() && loose.join("assets/my_mod/animated_weapons/test_blade/weapon.json").is_file());
         fs::remove_dir_all(root).unwrap();
     }
@@ -754,6 +763,9 @@ mod tests {
         mesh["elements"][1]["type"] = "mesh".into();
         mesh["elements"][1]["name"] = "sail".into();
         assert!(convert(&mesh).err().unwrap().contains("sail"));
-        assert!(RENDERER.starts_with(PACKAGE));
+        for (minecraft, loader, _) in GAMES {
+            let text = renderer(loader, minecraft, "a.b");
+            assert!(text.starts_with("package a.b;\n") && text.matches("\npackage ").count() == 0 && text.contains(&format!("{minecraft}. This one file")) && text.contains("\"animated_weapons\""));
+        }
     }
 }

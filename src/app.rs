@@ -22,6 +22,8 @@ struct Settings {
     ask: String,
     /// What the models were last made for, see store::WAYS.
     made: String,
+    /// 0: from before the first of the ways had become the usual one.
+    ways: u8,
     /// The user's mod.
     folder: String,
     expert: bool,
@@ -37,7 +39,7 @@ struct Settings {
 }
 impl Default for Settings {
     fn default() -> Self {
-        Settings { network: false, language: String::new(), model: None, quick: false, many: 2, ask: "never".into(), made: WAYS[0].into(), folder: String::new(), expert: false, film: film::Choice::default(), old_is_fine: String::new(), maker: String::new(), shell: None }
+        Settings { network: false, language: String::new(), model: None, quick: false, many: 2, ask: "never".into(), made: WAYS[0].into(), ways: 0, folder: String::new(), expert: false, film: film::Choice::default(), old_is_fine: String::new(), maker: String::new(), shell: None }
     }
 }
 pub struct Client {
@@ -91,7 +93,8 @@ impl App {
         let program = home.join(".program");
         fs::create_dir_all(home.join("desks")).map_err(say(t("error.folder")))?;
         fs::create_dir_all(&program).map_err(say(t("error.folder")))?;
-        let settings: Settings = fs::read(program.join("settings.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        let mut settings: Settings = fs::read(program.join("settings.json")).ok().and_then(|text| serde_json::from_slice(&text).ok()).unwrap_or_default();
+        if settings.ways == 0 { (settings.ways, settings.made) = (1, WAYS[0].into()) }
         lang::choose(&settings.language);
         let tools: Value = serde_json::from_slice(web::file("tools.json").expect("built in").1).expect("made by our own build");
         let writers = writers(&tools["tools"]);

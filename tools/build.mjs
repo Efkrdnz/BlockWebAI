@@ -142,7 +142,7 @@ function python() {
 	const texts = (folder, wanted = /\.(py|md|txt)$/) => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && wanted.test(entry.name)).map((entry) => join(entry.parentPath, entry.name)).sort().map((file) => [relative(folder, file).replaceAll('\\', '/'), readFileSync(file, 'utf8')]));
 	writeFileSync(join(out, 'ours.json'), JSON.stringify(texts(join(root, 'py'))));
 	cpSync(join(root, 'py/fast.js'), join(out, 'fast.js'));
-	writeFileSync(join(dist, 'kit.json'), JSON.stringify(texts(join(root, 'kit'))));
+	writeFileSync(join(dist, 'kit.json'), JSON.stringify(texts(join(root, 'kit'), /\.(py|md|txt|java)$/)));
 }
 
 mkdirSync(dist, { recursive: true });

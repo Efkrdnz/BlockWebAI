@@ -1,4 +1,4 @@
-package com.example.yourmod.client;
+package com.example.yourmod.client; // <- the package this file lies in
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
@@ -26,30 +26,18 @@ import net.minecraft.client.model.geom.ModelPart;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.BlockEntityWithoutLevelRenderer;
 import net.minecraft.client.renderer.LightTexture;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
+import net.minecraft.client.renderer.block.model.ItemOverrides;
 import net.minecraft.client.renderer.block.model.ItemTransform;
 import net.minecraft.client.renderer.block.model.ItemTransforms;
 import net.minecraft.client.renderer.entity.ItemRenderer;
 import net.minecraft.client.renderer.entity.player.PlayerRenderer;
 import net.minecraft.client.renderer.texture.OverlayTexture;
 import net.minecraft.client.resources.model.BakedModel;
-import net.minecraft.client.renderer.entity.state.PlayerRenderState;
-import net.minecraft.client.renderer.item.ItemModel;
-import net.minecraft.client.renderer.item.ItemModelResolver;
-import net.minecraft.client.renderer.item.ItemStackRenderState;
-import net.minecraft.client.renderer.special.SpecialModelRenderer;
-import net.minecraft.client.renderer.block.model.BakedQuad;
-import net.minecraft.client.renderer.texture.SimpleTexture;
-import net.minecraft.client.renderer.texture.TextureAtlasSprite;
-import net.minecraft.client.renderer.texture.TextureContents;
-import net.minecraft.client.renderer.texture.TextureManager;
-import net.minecraft.core.Direction;
-import net.minecraft.util.RandomSource;
-import net.minecraft.util.TriState;
-import net.minecraft.world.entity.player.PlayerModelPart;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.client.resources.model.ModelResourceLocation;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.InteractionHand;
@@ -60,19 +48,18 @@ import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.client.resources.PlayerSkin;
-import net.neoforged.api.distmarker.Dist;
-import net.neoforged.bus.api.SubscribeEvent;
-import net.neoforged.fml.ModList;
-import net.neoforged.fml.common.EventBusSubscriber;
-import net.neoforged.neoforge.client.event.ClientTickEvent;
-import net.neoforged.neoforge.client.event.ModelEvent;
-import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
-import net.neoforged.neoforge.client.event.RenderHandEvent;
-import net.neoforged.neoforge.client.event.InputEvent;
-import net.neoforged.neoforge.client.event.RenderPlayerEvent;
-import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
-import net.neoforged.neoforge.client.extensions.common.RegisterClientExtensionsEvent;
+import net.minecraftforge.api.distmarker.Dist;
+import net.minecraftforge.client.event.ModelEvent;
+import net.minecraftforge.client.event.RegisterKeyMappingsEvent;
+import net.minecraftforge.client.event.RenderHandEvent;
+import net.minecraftforge.client.event.InputEvent;
+import net.minecraftforge.client.event.RenderPlayerEvent;
+import net.minecraftforge.client.extensions.common.IClientItemExtensions;
+import net.minecraftforge.client.model.BakedModelWrapper;
+import net.minecraftforge.event.TickEvent;
+import net.minecraftforge.eventbus.api.SubscribeEvent;
+import net.minecraftforge.fml.ModList;
+import net.minecraftforge.fml.common.Mod;
 import org.joml.Matrix3f;
 import org.joml.Matrix4f;
 import org.joml.Quaternionf;
@@ -82,16 +69,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
- * Animated weapons without GeckoLib, for NeoForge 1.21.4. This one file is all the code there is.
+ * Animated weapons without GeckoLib, for Forge 1.20.1. This one file is all the code there is.
  *
  * An item is drawn by this file when assets/(mod id)/animated_weapons/(item id)/weapon.json exists in the same mod.
- * Nothing has to be added to the item, and no json of its own is needed, neither in items nor in models/item. If there is one it doesn't matter.
+ * Nothing has to be added to the item, and its models/item json doesn't matter.
  * It plays the idle clip all the time and the swing clip when whoever holds the item swings.
  * A weapon with a "stance" lives in a sheath in the player's left hand: a click draws and cuts, more clicks go on cutting, after a while it goes back into the sheath.
  * A weapon with an "inspect" clip also shows it in first person, with both arms: after INSPECT_AFTER seconds of rest, or at a key (N, see Controls).
  */
-@SuppressWarnings("removal") // the newest 21.4 finds out the bus by itself, the older ones want to be told
-@EventBusSubscriber(bus = EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
+@Mod.EventBusSubscriber(bus = Mod.EventBusSubscriber.Bus.MOD, value = Dist.CLIENT)
 public final class AnimatedWeapons {
     private static final String FOLDER = "animated_weapons";
     /** milliseconds of the soft change from idle into a swing, from one swing into the next, and back to idle */
@@ -105,6 +91,7 @@ public final class AnimatedWeapons {
     private static final Map<Item, ResourceLocation> ITEMS = new HashMap<>();
     private static final Map<Item, Slot> LOADED = new ConcurrentHashMap<>();
     private static final IClientItemExtensions EXTENSIONS = new IClientItemExtensions() {
+        @Override public BlockEntityWithoutLevelRenderer getCustomRenderer() { return Renderer.get(); }
 
         /** In first person the game waves the arm out of the picture on every hit and lowers it until the next one is ready. The weapon has a swing of its own, so the arm holds still for it. */
         @Override public boolean applyForgeHandTransform(PoseStack pose, LocalPlayer player, HumanoidArm arm, ItemStack stack, float partialTick, float equip, float swing) {
@@ -125,6 +112,8 @@ public final class AnimatedWeapons {
             return true;
         }
     };
+    /** who holds the item that is drawn next: the game asks for the model with the holder right before it draws */
+    private static LivingEntity holder;
 
     private AnimatedWeapons() {}
 
@@ -137,14 +126,12 @@ public final class AnimatedWeapons {
         Map<String, Boolean> mine = new HashMap<>();
         for (ResourceLocation id : BuiltInRegistries.ITEM.keySet()) {
             if (!mine.computeIfAbsent(id.getNamespace(), mod -> has(mod, self) && has(mod, "assets/" + mod + "/" + FOLDER))) continue;
-            if (has(id.getNamespace(), "assets/" + id.getNamespace() + "/" + FOLDER + "/" + id.getPath() + "/weapon.json")) ITEMS.put(item(id), id);
+            if (has(id.getNamespace(), "assets/" + id.getNamespace() + "/" + FOLDER + "/" + id.getPath() + "/weapon.json")) ITEMS.put(BuiltInRegistries.ITEM.get(id), id);
         }
         if (ITEMS.isEmpty()) LOG.warn("No animated weapon found. The folder has to be assets/<mod id>/{}/<item id>/ with weapon.json and texture.png in it", FOLDER);
         else LOG.info("Animated weapons: {}", ITEMS.values());
         return ITEMS;
     }
-
-    private static Item item(ResourceLocation id) { return BuiltInRegistries.ITEM.getValue(id); }
 
     private static boolean has(String mod, String path) {
         var info = ModList.get().getModFileById(mod);
@@ -152,49 +139,51 @@ public final class AnimatedWeapons {
     }
 
     @SubscribeEvent
-    public static void onExtensions(RegisterClientExtensionsEvent event) {
-        for (Item item : items().keySet()) if (!event.isItemRegistered(item)) event.registerItem(EXTENSIONS, item);
-    }
-
-    @SubscribeEvent
     public static void onModels(ModelEvent.ModifyBakingResult event) {
         LOADED.clear(); // resources were reloaded
         items().forEach((item, id) -> {
-            event.getBakingResult().itemStackModels().compute(id, (key, model) -> new Model(model, item)); // whether assets/<mod id>/items/<item id>.json is there or not
+            attach(item);
+            event.getModels().computeIfPresent(new ModelResourceLocation(id, "inventory"), (key, model) -> new Model(model, item));
         });
+    }
+
+    /** what overriding initializeClient in the item class would do, without touching the item class */
+    private static void attach(Item item) {
+        try {
+            var field = Item.class.getDeclaredField("renderProperties"); // added by Forge, so it has this name in the game too
+            field.setAccessible(true);
+            field.set(item, EXTENSIONS);
+        } catch (ReflectiveOperationException | RuntimeException e) {
+            LOG.error("{} can't be drawn. Add this to its class: @Override public void initializeClient(Consumer<IClientItemExtensions> c) {{ c.accept(AnimatedWeapons.extensions()); }}", item, e);
+        }
     }
 
     /** only for an item class that wants to hand over the renderer itself */
     public static IClientItemExtensions extensions() { return EXTENSIONS; }
 
-    /** what is to be drawn, noted when the game asks for the item's model: the item and who holds it */
-    private record Shown(ItemStack stack, LivingEntity holder) {}
-
-    /** takes the place of the item's own model: brings the positions in hand, inventory and so on, and hands the drawing to the renderer below */
-    private static final class Model implements ItemModel, BakedModel {
-        private final ItemModel old; private final Item item; private TextureAtlasSprite crumbs;
-
-        Model(ItemModel old, Item item) { this.old = old; this.item = item; }
-
-        @Override public void update(ItemStackRenderState state, ItemStack stack, ItemModelResolver resolver, ItemDisplayContext context, ClientLevel level, LivingEntity entity, int seed) {
-            if (weapon(item) == null) return;
-            if (crumbs == null) { // when it breaks, the bits that fly about have the paint of the item's own model
-                ItemStackRenderState plain = new ItemStackRenderState(); if (old != null) old.update(plain, stack, resolver, context, level, entity, seed);
-                crumbs = plain.pickParticleIcon(RandomSource.create()); if (crumbs == null) crumbs = Minecraft.getInstance().getModelManager().getMissingModel().getParticleIcon();
+    /** takes the place of the item's own model: brings the positions in hand, inventory and so on, and notes the holder */
+    private static final class Model extends BakedModelWrapper<BakedModel> {
+        private final Item item;
+        private final ItemOverrides overrides = new ItemOverrides() {
+            @Override public BakedModel resolve(BakedModel model, ItemStack stack, ClientLevel level, LivingEntity entity, int seed) {
+                holder = entity;
+                return Model.this;
             }
-            ItemStackRenderState.LayerRenderState layer = state.newLayer();
-            if (stack.hasFoil()) layer.setFoilType(ItemStackRenderState.FoilType.STANDARD);
-            layer.setupSpecialModel(Renderer.get(), new Shown(stack, entity), this);
-        }
+        };
 
-        @Override public List<BakedQuad> getQuads(BlockState state, Direction side, RandomSource random) { return List.of(); }
-        @Override public boolean useAmbientOcclusion() { return false; }
+        Model(BakedModel old, Item item) { super(old); this.item = item; }
+
+        @Override public boolean isCustomRenderer() { return true; }
         @Override public boolean isGui3d() { return true; }
         @Override public boolean usesBlockLight() { return true; }
-        @Override public TextureAtlasSprite getParticleIcon() { return crumbs; }
+        @Override public ItemOverrides getOverrides() { return overrides; }
         @Override public ItemTransforms getTransforms() {
             Weapon weapon = weapon(item);
             return weapon == null ? ItemTransforms.NO_TRANSFORMS : weapon.transforms;
+        }
+        @Override public BakedModel applyTransform(ItemDisplayContext context, PoseStack pose, boolean leftHand) {
+            getTransforms().getTransform(context).apply(leftHand, pose);
+            return this;
         }
     }
 
@@ -210,27 +199,15 @@ public final class AnimatedWeapons {
             if (id == null) return null;
             slot = new Slot();
             slot.weapon = CompletableFuture.supplyAsync(() -> read(id), Util.backgroundExecutor());
-            slot.texture = paint(file(id, "texture.png"));
+            slot.texture = Minecraft.getInstance().getTextureManager().preload(file(id, "texture.png"), Util.backgroundExecutor());
             LOADED.put(item, slot);
         }
         return slot.weapon.isDone() && slot.texture.isDone() ? slot.weapon.getNow(null) : null;
     }
 
-    private static final java.util.Set<ResourceLocation> PAINTED = new java.util.HashSet<>();
-
-    /** reads the picture in the background, then hands it to the graphics card. Later on, when resources are reloaded, the game reads it anew by itself */
-    private static CompletableFuture<?> paint(ResourceLocation file) {
-        if (!PAINTED.add(file)) return CompletableFuture.completedFuture(null);
-        Minecraft mc = Minecraft.getInstance(); SimpleTexture texture = new SimpleTexture(file);
-        return CompletableFuture.supplyAsync(() -> {
-            try { return texture.loadContents(mc.getResourceManager()); } catch (java.io.IOException e) { throw new java.io.UncheckedIOException(e); }
-        }, Util.backgroundExecutor()).thenAcceptAsync(picture -> { texture.apply(picture); mc.getTextureManager().register(file, texture); }, mc)
-            .exceptionally(e -> { LOG.error("{} can't be read", file, e); return null; });
-    }
-
     private static ResourceLocation file(ResourceLocation id, String name) {
         String path = FOLDER + "/" + id.getPath() + "/" + name;
-        return ResourceLocation.fromNamespaceAndPath(id.getNamespace(), path);
+        return new ResourceLocation(id.getNamespace(), path);
     }
 
     private static Weapon read(ResourceLocation id) {
@@ -440,11 +417,9 @@ public final class AnimatedWeapons {
     private static final class Light extends RenderType {
         private Light(String name, VertexFormat format, VertexFormat.Mode mode, int size, boolean crumbling, boolean sort, Runnable on, Runnable off) { super(name, format, mode, size, crumbling, sort, on, off); }
 
-        private static final TriState BLUR = TriState.FALSE;
-
         static RenderType of(ResourceLocation texture) {
             return create("animated_weapon_light", DefaultVertexFormat.NEW_ENTITY, VertexFormat.Mode.QUADS, 1536, false, true, CompositeState.builder()
-                .setShaderState(RENDERTYPE_EYES_SHADER).setTextureState(new TextureStateShard(texture, BLUR, false)).setTransparencyState(TRANSLUCENT_TRANSPARENCY)
+                .setShaderState(RENDERTYPE_EYES_SHADER).setTextureState(new TextureStateShard(texture, false, false)).setTransparencyState(TRANSLUCENT_TRANSPARENCY)
                 .setCullState(NO_CULL).setWriteMaskState(COLOR_WRITE).createCompositeState(false));
         }
     }
@@ -675,28 +650,26 @@ public final class AnimatedWeapons {
         private static final Vector3f WAIST = new Vector3f(0, -5, 0), PELVIS = new Vector3f(0, -10, 0);
 
         static void draw(RenderPlayerEvent.Pre event) {
-            PlayerRenderState state = event.getRenderState(); if (running || Minecraft.getInstance().level == null || !(Minecraft.getInstance().level.getEntity(state.id) instanceof AbstractClientPlayer player)) return;
-            ItemStack stack = player.getMainHandItem(); Weapon weapon = running || !ITEMS.containsKey(stack.getItem()) ? null : weapon(stack.getItem());
+            AbstractClientPlayer player = (AbstractClientPlayer) event.getEntity(); ItemStack stack = player.getMainHandItem(); Weapon weapon = running || !ITEMS.containsKey(stack.getItem()) ? null : weapon(stack.getItem());
             if (weapon == null || weapon.stance == null || weapon.stance.body.isEmpty() || player.isInvisible() || player.isSleeping() || player.isFallFlying() || player.isAutoSpinAttack() || player.hasPose(Pose.SWIMMING)) return;
             event.setCanceled(true); running = true; who = player; body = null; cape = null; bends.clear(); long now = Util.getMillis(); play = Play.of(player, weapon, now); play.body.show(now);
-            PoseStack pose = event.getPoseStack(); raw = event.getMultiBufferSource(); PlayerModel model = event.getRenderer().getModel(); float part = event.getPartialTick();
-            boolean crouching = state.isCrouching; float swing = state.attackTime;
+            PoseStack pose = event.getPoseStack(); raw = event.getMultiBufferSource(); PlayerModel<AbstractClientPlayer> model = event.getRenderer().getModel(); float part = event.getPartialTick(), yaw = player.yRotO + (player.getYRot() - player.yRotO) * part;
             try {
-                event.getRenderer().render(state, pose, type -> {
-                    if (body == null) { try { pose(model, player, pose.last(), part, now, state.isPassenger, crouching); } catch (RuntimeException e) { bends.clear(); LOG.error("AnimatedWeapons: the body could not be posed", e); } state.isCrouching = false; state.attackTime = 0; } // cape and wings hang on the posed chest, they must not bend once more
+                event.getRenderer().render(player, yaw, part, pose, type -> {
+                    if (body == null) { try { pose(model, player, pose.last(), part, now); } catch (RuntimeException e) { bends.clear(); LOG.error("AnimatedWeapons: the body could not be posed", e); } }
                     VertexConsumer out = raw.getBuffer(type);
                     if (cape != null && back(player, type)) return new Shifted(out, cape);
                     return bends.isEmpty() || type.mode() != VertexFormat.Mode.QUADS ? out : new Bent(out, bends);
                 }, event.getPackedLight());
-            } finally { state.isCrouching = crouching; state.attackTime = swing; running = false; body = null; raw = null; }
+            } finally { running = false; body = null; raw = null; }
         }
 
         /** what is worn on the back and drawn without asking the chest where it is */
         private static boolean back(AbstractClientPlayer player, RenderType type) {
-            ResourceLocation cloak = player.getSkin().capeTexture(), wings = player.getSkin().elytraTexture();
+            ResourceLocation cloak = player.getCloakTextureLocation(), wings = player.getElytraTextureLocation();
             return cloak != null && (type == RenderType.entitySolid(cloak) || type == RenderType.armorCutoutNoCull(cloak)) || wings != null && type == RenderType.armorCutoutNoCull(wings) || type == RenderType.armorCutoutNoCull(ELYTRA);
         }
-        private static final ResourceLocation ELYTRA = ResourceLocation.withDefaultNamespace("textures/entity/equipment/wings/elytra.png");
+        private static final ResourceLocation ELYTRA = new ResourceLocation("textures/entity/elytra.png");
 
         /** the pelvis carries the hips and the chest, the chest the shoulders, the head and all that is in the hands */
         private static final class Trunk {
@@ -736,30 +709,27 @@ public final class AnimatedWeapons {
             Matrix4f m = new Matrix4f(view.pose()).translate(part.x / 16, part.y / 16, part.z / 16).rotateZYX(part.zRot, part.yRot, part.xRot).scale(1 / 16F); bends.add(new Bend(m, rel, at, middle, half, from, to));
         }
 
-        /** the second layer of the skin goes with the limb under it */
-        private static void over(ModelPart sleeve, ModelPart limb) {} // it hangs on the limb already
-
-        private static void pose(PlayerModel model, AbstractClientPlayer player, PoseStack.Pose at, float part, long now, boolean riding, boolean crouching) {
-            body = new Matrix4f(at.pose()); bodyNormal = new Matrix3f(at.normal()); boolean mirror = player.getMainArm() == HumanoidArm.LEFT, both = play.weapon.stance.both(), spare = both && player.getOffhandItem().isEmpty(); Play.View view = play.body; float[] v = view.v;
+        private static void pose(PlayerModel<AbstractClientPlayer> model, AbstractClientPlayer player, PoseStack.Pose at, float part, long now) {
+            body = new Matrix4f(at.pose()); bodyNormal = new Matrix3f(at.normal()); boolean mirror = player.getMainArm() == HumanoidArm.LEFT, both = play.weapon.stance.both(), spare = both && player.getOffhandItem().isEmpty(), riding = model.riding; Play.View view = play.body; float[] v = view.v;
             Matrix4f space = body; space.translate(0, 2 / 16F, 0).rotateZ((float) Math.PI); bodyNormal.rotateZ((float) Math.PI); if (mirror) { space.scale(-1, 1, 1); bodyNormal.scale(-1, 1, 1); }
             // standing still the legs do what the clip says, on the way they walk
             float speed = Math.min(1, player.walkAnimation.speed(part)), dt = Math.min(200, now - play.posed) / 1000F, soft = 1 - (float) Math.exp(-dt / .07F); boolean air = !player.onGround() && !riding && !player.getAbilities().flying; play.posed = now;
-            play.walks += ((riding || air || player.isInWater() ? 1 : Mth.clamp((speed - .04F) * 2.4F, 0, 1)) - play.walks) * soft; play.sneaks += ((crouching ? 1 : 0) - play.sneaks) * soft; play.airs += ((air ? 1 : 0) - play.airs) * soft; float w = play.walks, s = play.sneaks;
+            play.walks += ((riding || air || player.isInWater() ? 1 : Mth.clamp((speed - .04F) * 2.4F, 0, 1)) - play.walks) * soft; play.sneaks += ((model.crouching ? 1 : 0) - play.sneaks) * soft; play.airs += ((air ? 1 : 0) - play.airs) * soft; float w = play.walks, s = play.sneaks;
             Matrix3f hips = new Matrix3f().set(Play.turn(v, Play.View.HIPS + 3)), chest = new Matrix3f(hips).mul(new Matrix3f().set(Play.turn(v, Play.View.CHEST)));
             if (w > 0) hips = new Matrix3f().set(new Quaternionf().slerp(Play.turn(v, Play.View.HIPS + 3), 1 - .75F * w));
             if (s > 0) { hips.mul(lean(0, 8 * s)); chest.mul(lean(0, 24 * s)); }
             Trunk t = new Trunk(new Vector3f(v[Play.View.HIPS], v[Play.View.HIPS + 1], v[Play.View.HIPS + 2]).mul(1 - w).add(0, -1.5F * s, 2 * s), hips, chest); Matrix3f down = new Matrix3f().scale(-1, -1, 1);
             // head: looks where the game says, sits on the chest
             Matrix3f look = turn(model.head), more = new Matrix3f().set(Play.turn(v, Play.View.HEAD)); put(model.head, t.up(new Vector3f(0, 2, 0)), new Matrix3f(), mirror); if (mirror) more = new Matrix3f().scale(-1, 1, 1).mul(more).scale(-1, 1, 1);
-            look.mul(new Matrix3f(down).mul(more).mul(down)); model.head.xRot = (float) Math.atan2(look.m12, look.m22); model.head.yRot = (float) Math.asin(Math.max(-1, Math.min(1, -look.m02))); model.head.zRot = (float) Math.atan2(look.m01, look.m00); over(model.hat, model.head);
-            put(model.body, t.up(new Vector3f(0, 2, 0)), new Matrix3f(chest).mul(down), mirror); over(model.jacket, model.body); bend(at, model.body, new Matrix3f(down).mul(new Matrix3f(chest).transpose()).mul(hips).mul(down), mirror, 7, 0, 4, 0, 12);
+            look.mul(new Matrix3f(down).mul(more).mul(down)); model.head.xRot = (float) Math.atan2(look.m12, look.m22); model.head.yRot = (float) Math.asin(Math.max(-1, Math.min(1, -look.m02))); model.head.zRot = (float) Math.atan2(look.m01, look.m00); model.hat.copyFrom(model.head);
+            put(model.body, t.up(new Vector3f(0, 2, 0)), new Matrix3f(chest).mul(down), mirror); model.jacket.copyFrom(model.body); bend(at, model.body, new Matrix3f(down).mul(new Matrix3f(chest).transpose()).mul(hips).mul(down), mirror, 7, 0, 4, 0, 12);
             for (int side = 1; side >= -1; side -= 2) {
                 boolean right = side == 1 != mirror; int foot = side == 1 ? Play.View.RIGHT_FOOT : Play.View.LEFT_FOOT; ModelPart leg = right ? model.rightLeg : model.leftLeg;
                 Matrix3f game = turn(leg); if (mirror) game = new Matrix3f().scale(-1, 1, 1).mul(game).scale(-1, 1, 1); game = new Matrix3f(down).mul(game); // the leg as the game swings it, with a knee that bends on the way forwards
                 float phase = player.walkAnimation.position(part) * .6662F + (right ? 0 : (float) Math.PI), flex = riding ? .5F : speed * (.12F + .85F * Math.max(0, (float) Math.sin(phase))) + .35F * play.airs; Vector3f hip = t.low(new Vector3f(1.9F * side, -10, 0));
                 Vector3f knee = game.transform(new Vector3f(0, 6, 0)).add(hip), sole = new Matrix3f(game).rotateX(flex).transform(new Vector3f(0, 6, 0)).add(knee);
                 Matrix3f toe = lean(side * v[foot + 3], 0); Vector3f goal = new Vector3f(1.9F * side + v[foot], -22 + v[foot + 1] + 2.13F * s, v[foot + 2]).lerp(sole, w), pole = toe.transform(new Vector3f(0, .15F, -1)).lerp(game.transform(new Vector3f(0, 0, -1)), w), back = toe.transform(new Vector3f(0, 0, 1)).lerp(game.transform(new Vector3f(0, 0, 1)), w);
-                Limb l = limb(hip, goal, pole, 6, 0, back); put(leg, l.root, l.upper, mirror); over((right ? model.rightPants : model.leftPants), leg); bend(at, leg, new Matrix3f(l.upper).transpose().mul(l.lower), mirror, 6, 0, 2, 0, 12);
+                Limb l = limb(hip, goal, pole, 6, 0, back); put(leg, l.root, l.upper, mirror); (right ? model.rightPants : model.leftPants).copyFrom(leg); bend(at, leg, new Matrix3f(l.upper).transpose().mul(l.lower), mirror, 6, 0, 2, 0, 12);
             }
             // arms and what they hold
             for (int k = 0; k < 32; k += 8) { Play.put(room, k, t.up(new Vector3f(v[k], v[k + 1], v[k + 2]))); Play.put(room, k + 3, new Quaternionf().setFromNormalized(chest).mul(Play.turn(v, k + 3))); room[k + 7] = v[k + 7]; }
@@ -770,7 +740,7 @@ public final class AnimatedWeapons {
                     Limb l = limb(shoulder, new Vector3f(room[k], room[k + 1], room[k + 2]), chest.transform(new Vector3f(v[e], v[e + 1], v[e + 2])), 4, 2, Play.turn(room, k + 3).transform(new Vector3f(0, 0, 1))); put(arm, l.root, l.upper, mirror);
                     bend(at, arm, new Matrix3f(l.upper).transpose().mul(l.lower), mirror, 4, right ? -1 : 1, 2, -2, 10);
                 }
-                over((right ? model.rightSleeve : model.leftSleeve), arm);
+                (right ? model.rightSleeve : model.leftSleeve).copyFrom(arm);
             }
             float[] h = play.weapon.stance.hip;
             if (h != null) { Play.put(hip, 0, t.low(new Vector3f(h[0], h[1], h[2]))); Play.put(hip, 3, new Quaternionf().setFromNormalized(hips).mul(Play.turn(h, 3))); hip[7] = h[7]; }
@@ -810,17 +780,22 @@ public final class AnimatedWeapons {
     /** hands every quad on, those of a limb in two bent halves */
     private static final class Bent implements VertexConsumer {
         private final VertexConsumer out; private final List<Bend> bends; private int n; private final Vector3f[] p = new Vector3f[4], q = {new Vector3f(), new Vector3f(), new Vector3f(), new Vector3f()}; private final float[] u = new float[4], v = new float[4]; private float nx, ny, nz; private int overlay, light;
-        private int color;
+        private float r, g, b, a;
         Bent(VertexConsumer out, List<Bend> bends) { this.out = out; this.bends = bends; }
 
-        @Override public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light, float nx, float ny, float nz) { this.color = color; take(x, y, z, u, v, overlay, light, nx, ny, nz); }
-        private void emit(Vector3f p, float u, float v, Vector3f n) { out.addVertex(p.x, p.y, p.z, color, u, v, overlay, light, n.x, n.y, n.z); }
-        @Override public VertexConsumer addVertex(float x, float y, float z) { return out.addVertex(x, y, z); }
-        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return out.setColor(r, g, b, a); }
-        @Override public VertexConsumer setUv(float u, float v) { return out.setUv(u, v); }
-        @Override public VertexConsumer setUv1(int u, int v) { return out.setUv1(u, v); }
-        @Override public VertexConsumer setUv2(int u, int v) { return out.setUv2(u, v); }
-        @Override public VertexConsumer setNormal(float x, float y, float z) { return out.setNormal(x, y, z); }
+        @Override public void vertex(float x, float y, float z, float r, float g, float b, float a, float u, float v, int overlay, int light, float nx, float ny, float nz) {
+            this.r = r; this.g = g; this.b = b; this.a = a; take(x, y, z, u, v, overlay, light, nx, ny, nz);
+        }
+        private void emit(Vector3f p, float u, float v, Vector3f n) { out.vertex(p.x, p.y, p.z, r, g, b, a, u, v, overlay, light, n.x, n.y, n.z); }
+        @Override public VertexConsumer vertex(double x, double y, double z) { return out.vertex(x, y, z); }
+        @Override public VertexConsumer color(int r, int g, int b, int a) { return out.color(r, g, b, a); }
+        @Override public VertexConsumer uv(float u, float v) { return out.uv(u, v); }
+        @Override public VertexConsumer overlayCoords(int u, int v) { return out.overlayCoords(u, v); }
+        @Override public VertexConsumer uv2(int u, int v) { return out.uv2(u, v); }
+        @Override public VertexConsumer normal(float x, float y, float z) { return out.normal(x, y, z); }
+        @Override public void endVertex() { out.endVertex(); }
+        @Override public void defaultColor(int r, int g, int b, int a) { out.defaultColor(r, g, b, a); }
+        @Override public void unsetDefaultColor() { out.unsetDefaultColor(); }
 
         private void take(float x, float y, float z, float u, float v, int overlay, int light, float nx, float ny, float nz) {
             p[n] = new Vector3f(x, y, z); this.u[n] = u; this.v[n] = v; this.overlay = overlay; this.light = light; this.nx = nx; this.ny = ny; this.nz = nz;
@@ -850,13 +825,16 @@ public final class AnimatedWeapons {
     private static final class Shifted implements VertexConsumer {
         private final VertexConsumer out; private final Matrix4f m; private final Matrix3f turn; private final Vector3f p = new Vector3f(), d = new Vector3f();
         Shifted(VertexConsumer out, Matrix4f m) { this.out = out; this.m = m; turn = new Matrix3f(m); }
-        @Override public void addVertex(float x, float y, float z, int color, float u, float v, int overlay, int light, float nx, float ny, float nz) { m.transformPosition(p.set(x, y, z)); turn.transform(d.set(nx, ny, nz)); out.addVertex(p.x, p.y, p.z, color, u, v, overlay, light, d.x, d.y, d.z); }
-        @Override public VertexConsumer addVertex(float x, float y, float z) { return out.addVertex(x, y, z); }
-        @Override public VertexConsumer setColor(int r, int g, int b, int a) { return out.setColor(r, g, b, a); }
-        @Override public VertexConsumer setUv(float u, float v) { return out.setUv(u, v); }
-        @Override public VertexConsumer setUv1(int u, int v) { return out.setUv1(u, v); }
-        @Override public VertexConsumer setUv2(int u, int v) { return out.setUv2(u, v); }
-        @Override public VertexConsumer setNormal(float x, float y, float z) { return out.setNormal(x, y, z); }
+        @Override public void vertex(float x, float y, float z, float r, float g, float b, float a, float u, float v, int overlay, int light, float nx, float ny, float nz) { m.transformPosition(p.set(x, y, z)); turn.transform(d.set(nx, ny, nz)); out.vertex(p.x, p.y, p.z, r, g, b, a, u, v, overlay, light, d.x, d.y, d.z); }
+        @Override public VertexConsumer vertex(double x, double y, double z) { return out.vertex(x, y, z); }
+        @Override public VertexConsumer color(int r, int g, int b, int a) { return out.color(r, g, b, a); }
+        @Override public VertexConsumer uv(float u, float v) { return out.uv(u, v); }
+        @Override public VertexConsumer overlayCoords(int u, int v) { return out.overlayCoords(u, v); }
+        @Override public VertexConsumer uv2(int u, int v) { return out.uv2(u, v); }
+        @Override public VertexConsumer normal(float x, float y, float z) { return out.normal(x, y, z); }
+        @Override public void endVertex() { out.endVertex(); }
+        @Override public void defaultColor(int r, int g, int b, int a) { out.defaultColor(r, g, b, a); }
+        @Override public void unsetDefaultColor() { out.unsetDefaultColor(); }
     }
 
     // ---------------------------------------------------------------- inspecting
@@ -867,7 +845,7 @@ public final class AnimatedWeapons {
     public static void onKeys(RegisterKeyMappingsEvent event) { event.register(INSPECT_KEY); }
 
     /** the player's own weapon, looked at from all sides with both hands. Only on the player's own screen */
-    @EventBusSubscriber(bus = EventBusSubscriber.Bus.GAME, value = Dist.CLIENT)
+    @Mod.EventBusSubscriber(bus = Mod.EventBusSubscriber.Bus.FORGE, value = Dist.CLIENT)
     public static final class Inspect {
         private static Weapon weapon; private static Item item; private static long start = -1, end = -1; private static float stopped; private static boolean asked;
         /** what the view stands on in this frame, before the hand is put in its place, and how far the arm is lowered */
@@ -940,7 +918,7 @@ public final class AnimatedWeapons {
         }
 
         @SubscribeEvent
-        public static void onTick(ClientTickEvent.Post event) { tick(); }
+        public static void onTick(TickEvent.ClientTickEvent event) { if (event.phase == TickEvent.Phase.END) tick(); }
 
         /** both hands are needed: what the other one holds sinks out of the picture and comes back */
         @SubscribeEvent
@@ -971,35 +949,33 @@ public final class AnimatedWeapons {
             LocalPlayer player = Minecraft.getInstance().player; if (player == null || player.isInvisible()) return;
             if (mirror) { at.x = -at.x; turn.y = -turn.y; turn.z = -turn.z; right = !right; }
             PoseStack pose = new PoseStack(); pose.last().pose().set(base); pose.last().normal().set(baseNormal);
-            boolean slim = player.getSkin().model() == PlayerSkin.Model.SLIM;
+            boolean slim = player.getModelName().equals("slim");
             int side = right ? 1 : -1;
             pose.translate(at.x / 16, at.y / 16, at.z / 16); pose.mulPose(turn); pose.translate(side * (slim ? .5F : 1) / 16, -8 / 16F, 0);
             // the game hangs the arm at the shoulder and leans it out a little: take that back
             pose.mulPose(new Quaternionf().rotationZ(side * -.1F)); pose.translate(side * 5 / 16F, (slim ? -2.5F : -2) / 16F, 0);
             PlayerRenderer renderer = (PlayerRenderer) Minecraft.getInstance().getEntityRenderDispatcher().<AbstractClientPlayer>getRenderer(player);
-            ResourceLocation skin = player.getSkin().texture();
-            if (right) renderer.renderRightHand(pose, buffers, light, skin, player.isModelPartShown(PlayerModelPart.RIGHT_SLEEVE)); else renderer.renderLeftHand(pose, buffers, light, skin, player.isModelPartShown(PlayerModelPart.LEFT_SLEEVE));
+            if (right) renderer.renderRightHand(pose, buffers, light, player); else renderer.renderLeftHand(pose, buffers, light, player);
         }
     }
 
     // ---------------------------------------------------------------- drawing
 
-    private static final class Renderer implements SpecialModelRenderer<Shown> {
+    private static final class Renderer extends BlockEntityWithoutLevelRenderer {
         private static Renderer instance;
         /** reused from item to item, everything here happens on the render thread */
         private float[] pose = new float[0], places = new float[0], inspected = new float[0]; private final float[] root = new float[12], other = new float[12]; private final Vector3f spot = new Vector3f(); private final Quaternionf turn = new Quaternionf(), was = new Quaternionf(); private final float[] m = new float[9], p = new float[12];
 
+        private Renderer() { super(Minecraft.getInstance().getBlockEntityRenderDispatcher(), Minecraft.getInstance().getEntityModels()); }
+
         static Renderer get() { return instance == null ? instance = new Renderer() : instance; }
 
-        @Override public Shown extractArgument(ItemStack stack) { return new Shown(stack, null); }
-
-        @Override public void render(Shown shown, ItemDisplayContext context, PoseStack stackPose, MultiBufferSource buffers, int light, int overlay, boolean foil) {
-            ItemStack stack = shown.stack(); LivingEntity who = shown.holder();
+        @Override public void renderByItem(ItemStack stack, ItemDisplayContext context, PoseStack stackPose, MultiBufferSource buffers, int light, int overlay) {
             Weapon weapon = weapon(stack.getItem());
             if (weapon == null) return;
             boolean left = context == ItemDisplayContext.FIRST_PERSON_LEFT_HAND || context == ItemDisplayContext.THIRD_PERSON_LEFT_HAND;
             boolean held = left || context == ItemDisplayContext.FIRST_PERSON_RIGHT_HAND || context == ItemDisplayContext.THIRD_PERSON_RIGHT_HAND;
-            long now = Util.getMillis();
+            long now = Util.getMillis(); LivingEntity who = holder; holder = null;
             if (spots.length < weapon.bones) spots = new Spot[weapon.bones];
             java.util.Arrays.fill(spots, null);
             if (weapon.stance != null && who instanceof AbstractClientPlayer player && stance(weapon, player, context, now, buffers, light)) {
@@ -1024,7 +1000,7 @@ public final class AnimatedWeapons {
                 if (left) { a = new Matrix4f(a).scale(-1, 1, 1); n = new Matrix3f(n).scale(-1, 1, 1); }
                 for (Path f : clip.frames) if (f.bone >= 0 && Path.now(clip.frames, f.bone, second) == f) spots[f.bone] = new Spot(f, second, weapon.hidden[f.bone] ? 1 : seen);
                 Inspect.arm(clip.right, true, second, seen, left, buffers, light); Inspect.arm(clip.left, false, second, seen, left, buffers, light);
-                resting(weapon.transforms.getTransform(ItemDisplayContext.FIRST_PERSON_RIGHT_HAND), Inspect.lowered); Path whole = Path.now(clip.frames, -1, second);
+                resting(weapon.transforms.firstPersonRightHand, Inspect.lowered); Path whole = Path.now(clip.frames, -1, second);
                 if (whole != null) { mix(root, 0, new Spot(whole, second, seen), other); System.arraycopy(other, 0, root, 0, 12); }
                 place(weapon, a, n, 0, 0, 0);
             } else {
@@ -1073,11 +1049,9 @@ public final class AnimatedWeapons {
             return true;
         }
 
-        private static VertexConsumer foil(MultiBufferSource buffers, RenderType type, boolean foil) { return ItemRenderer.getFoilBuffer(buffers, type, false, foil); }
-
         private void paint(Weapon weapon, ItemStack stack, ItemDisplayContext context, long now, MultiBufferSource buffers, int light, int overlay) {
             int frame = weapon.timeline[(int) (now / 50 % weapon.timeline.length)]; boolean inventory = context == ItemDisplayContext.GUI, flatView = RenderSystem.getProjectionMatrix().m33() > .5F;
-            draw(weapon, foil(buffers, weapon.body, stack.hasFoil()), false, frame, inventory, flatView, light, overlay);
+            draw(weapon, ItemRenderer.getFoilBufferDirect(buffers, weapon.body, false, stack.hasFoil()), false, frame, inventory, flatView, light, overlay);
             if (weapon.glows) draw(weapon, buffers.getBuffer(weapon.light), true, frame, inventory, flatView, LightTexture.FULL_BRIGHT, OverlayTexture.NO_OVERLAY);
         }
 
@@ -1176,7 +1150,7 @@ public final class AnimatedWeapons {
                     if (!towards && side >= 4) length = -length; // a plane is lit on the side one sees
                     nx /= length; ny /= length; nz /= length; float du = places[s] * w.texelU, dv = places[s + 1] * w.texelV;
                     for (int c = 0; c < 4; c++) {
-                        out.addVertex(p[c * 3], p[c * 3 + 1], p[c * 3 + 2], -1, f.uv[i * 8 + c * 2] + du, f.uv[i * 8 + c * 2 + 1] + dv, overlay, light, nx, ny, nz);
+                        out.vertex(p[c * 3], p[c * 3 + 1], p[c * 3 + 2], 1, 1, 1, 1, f.uv[i * 8 + c * 2] + du, f.uv[i * 8 + c * 2 + 1] + dv, overlay, light, nx, ny, nz);
                     }
                 }
             }

@@ -10,7 +10,7 @@ Drop pictures, get Minecraft models. Each picture becomes its own model: shaped,
 - **A few words are enough.** Without a picture the AI first draws several designs, picks the strongest and builds that one. Ask for several things at once and each becomes its own model. If it needs to see something it can't look up, it asks you for a picture.
 - **It checks itself.** After every step a second pair of eyes lays the model beside your picture and sends it back if something is off. *Quick* leaves that out.
 - **You fix by clicking.** Click a part, pick *Thinner*, *Longer*, *Smoother*, a colour or *Not like the picture*. You see the old and the new one side by side and keep the one you like. Every version stays.
-- **It fits your mod.** Item, block, entity or armor, for GeckoLib 4 or plain Java, 1.20.1 or 1.21.1, and items for NeoForge 1.21.4 without any other mod. *Save for my mod* writes the files into the right places of your project, or gives you a zip.
+- **It fits your mod.** Item, block, entity or armor, for GeckoLib 4 or plain Java, 1.20.1 or 1.21.1, and items without any other mod for NeoForge 1.21.1 and 1.21.4 and Forge 1.20.1. *Save for my mod* writes the files into the right places of your project, or gives you a zip.
 - **Blockbench is there** when you want it: *Edit it myself in Blockbench* opens the model in the same window, with the AI's terminal beside it.
 - **A video of the build.** One press on a finished model films how it is built in Blockbench, part by part: 60 pictures a second, wide or tall, about 30, 60 or 90 seconds, as an mp4. The AI plans the order. It is a replay of the finished model, not a recording of the first time.
 - **On the phone too.** Pair it with a code on the same Wi-Fi to drop pictures, watch and correct.
@@ -23,7 +23,7 @@ Drop pictures, get Minecraft models. Each picture becomes its own model: shaped,
 
 Plain Java needs no other mod, but plain blocks and items don't move, and their parts turn only in steps of 22.5 degrees. Armor needs GeckoLib.
 
-An item for NeoForge 1.21.4 needs no other mod either and keeps everything: movement, glow and freely turned parts. One Java file that draws all such items of your mod comes along, and a `readme.txt` beside the item has the lines that register it.
+An item is made so that it needs no other mod (NeoForge 1.21.1 unless you choose otherwise) and keeps everything: movement, glow and freely turned parts. One Java file that draws all such items of your mod comes along, and a `readme.txt` beside the item has the lines that register it.
 
 ## Start
 

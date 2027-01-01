@@ -342,9 +342,9 @@ test('a model goes into the mod, or into a zip', { skip: windows || RUN.length >
 
 test('an item without any other mod is written by the program itself', { skip: windows || RUN.length > 0 }, async () => {
 	mood({ slow: 100 });
-	const other = await me.call('again', ids[0], { kind: 'item', way: 'plain-1.21.4' });
+	const other = await me.call('again', ids[0], { kind: 'item', way: 'plain-1.21.1' });
 	const made = await reaches(other, 'done', 60_000);
-	assert.deepEqual([made.made, made.still], [{ kind: 'item', way: 'plain-1.21.4' }, false]);
+	assert.deepEqual([made.made, made.still], [{ kind: 'item', way: 'plain-1.21.1' }, false]);
 	assert.match(seen().filter(({ tool }) => tool === 'desk_task').at(-1).text, /geckolib4\.item[^]*no other mod/);
 	const mod = join(home, 'steel mod');
 	mkdirSync(join(mod, 'src/main/java/org/steel'), { recursive: true });

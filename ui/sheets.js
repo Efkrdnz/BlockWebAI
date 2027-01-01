@@ -26,7 +26,7 @@ async function readable(file) {
 }
 
 /** What it becomes in the game: two short choices, with a sensible answer already in them. */
-const KINDS = ['', 'item', 'block', 'creature', 'armor'], WAYS = ['geckolib-1.21.1', 'geckolib-1.20.1', 'plain-1.21.4', 'java-1.21.1', 'java-1.20.1'];
+const KINDS = ['', 'item', 'block', 'creature', 'armor'], WAYS = ['plain-1.21.1', 'plain-1.21.4', 'plain-1.20.1', 'geckolib-1.21.1', 'geckolib-1.20.1', 'java-1.21.1', 'java-1.20.1'];
 export const wayOf = (way) => t(`way.${way.split('-')[0]}`, { version: way.split('-')[1] });
 function target(way, kind = '') {
 	const now = { kind, way };
@@ -40,7 +40,7 @@ function target(way, kind = '') {
 		// The renderer that comes along draws items only.
 		const item = ['', 'item'].includes(now.kind);
 		for (const option of ways.options) if (option.value.startsWith('plain')) option.disabled = !item;
-		if (!item && now.way.startsWith('plain')) ways.value = now.way = WAYS[0];
+		if (!item && now.way.startsWith('plain')) ways.value = now.way = now.way.endsWith('1.20.1') ? 'geckolib-1.20.1' : 'geckolib-1.21.1';
 		const [drawn] = now.way.split('-');
 		show(note, [drawn, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : drawn === 'plain' ? t(now.kind ? 'made.plainAbout' : 'made.plainItems') : drawn === 'java' ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
 	};

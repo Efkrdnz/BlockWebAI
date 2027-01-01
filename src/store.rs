@@ -103,11 +103,12 @@ pub struct Line {
 pub struct Made {
     /// item, block, creature, armor. Empty: the AI sees it from the picture and says so in its plan.
     pub kind: String,
-    /// geckolib-1.21.1, geckolib-1.20.1, plain-1.21.4, java-1.21.1, java-1.20.1. Empty: from before there was a choice.
+    /// plain-1.21.1, plain-1.21.4, plain-1.20.1, geckolib-1.21.1, geckolib-1.20.1, java-1.21.1, java-1.20.1. Empty: from before there was a choice.
     pub way: String,
 }
 pub const KINDS: [&str; 4] = ["item", "block", "creature", "armor"];
-pub const WAYS: [&str; 5] = ["geckolib-1.21.1", "geckolib-1.20.1", "plain-1.21.4", "java-1.21.1", "java-1.20.1"];
+/// The first is the usual one.
+pub const WAYS: [&str; 7] = ["plain-1.21.1", "plain-1.21.4", "plain-1.20.1", "geckolib-1.21.1", "geckolib-1.20.1", "java-1.21.1", "java-1.20.1"];
 impl Made {
     /// What a window sent, or what of it makes sense.
     pub fn new(kind: &str, way: &str, usual: &str) -> Made {
@@ -120,7 +121,7 @@ impl Made {
     }
     /// Once it is known what it becomes: the renderer of `plain` draws items only.
     pub fn settle(&mut self) {
-        if self.plain() && !["", "item"].contains(&self.kind.as_str()) { self.way = crate::plain::INSTEAD.into() }
+        if self.plain() && !["", "item"].contains(&self.kind.as_str()) { self.way = format!("geckolib-{}", if self.version() == "1.20.1" { "1.20.1" } else { "1.21.1" }) }
     }
     /// Built as for GeckoLib, but drawn in the game by a renderer that comes along, see plain.rs.
     pub fn plain(&self) -> bool {
@@ -442,7 +443,7 @@ mod tests {
         assert!(Made::new("block", "geckolib-1.21.1", "").told().starts_with("geckolib4.block"));
         let plain = Made::new("item", "plain-1.21.4", "");
         assert!(plain.told().starts_with("geckolib4.item") && plain.told().contains("freely") && plain.plain() && !plain.java() && !plain.still());
-        assert_eq!(Made::new("creature", "plain-1.21.4", "").way, "geckolib-1.21.1");
+        assert!(Made::new("creature", "plain-1.21.4", "").way == "geckolib-1.21.1" && Made::new("block", "plain-1.20.1", "").way == "geckolib-1.20.1");
         assert_eq!(Made::new("", "", "plain-1.21.4").way, "plain-1.21.4");
         assert!(Made::new("item", "java-1.21.1", "").still() && !Made::new("creature", "java-1.21.1", "").still());
     }

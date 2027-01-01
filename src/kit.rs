@@ -9,7 +9,8 @@ static OWN: OnceLock<PathBuf> = OnceLock::new();
 /// Where the user may have put a newer kit: the whole folder as it comes, with wk.py in it.
 pub fn look_in(home: &Path) { let _ = OWN.set(home.join("kit")); }
 
-struct Kit { files: Map<String, Value>, version: String }
+/// The renderers for the game lie in `game/` and never go into the page.
+struct Kit { files: Map<String, Value>, game: Map<String, Value>, version: String }
 static KIT: LazyLock<Kit> = LazyLock::new(|| {
     let files = OWN.get().filter(|folder| folder.join("wk.py").is_file() && folder.join("pages").is_dir()).map(|folder| {
         let (mut open, mut files) = (vec![folder.clone()], Map::new());
@@ -17,15 +18,18 @@ static KIT: LazyLock<Kit> = LazyLock::new(|| {
             for path in fs::read_dir(at).into_iter().flatten().flatten().map(|entry| entry.path()) {
                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 if name.starts_with(['.', '_']) && name != "__init__.py" { continue }
-                if path.is_dir() { if !["weapons", "fight", "game"].contains(&name.as_str()) { open.push(path) } continue }
-                if [".py", ".md", ".txt"].iter().any(|end| name.ends_with(end)) && let (Ok(text), Ok(inside)) = (fs::read_to_string(&path), path.strip_prefix(folder)) { files.insert(inside.to_string_lossy().replace('\\', "/"), text.into()); }
+                if path.is_dir() { if !["weapons", "fight"].contains(&name.as_str()) { open.push(path) } continue }
+                if [".py", ".md", ".txt", ".java"].iter().any(|end| name.ends_with(end)) && let (Ok(text), Ok(inside)) = (fs::read_to_string(&path), path.strip_prefix(folder)) { files.insert(inside.to_string_lossy().replace('\\', "/"), text.into()); }
             }
         }
         files
     }).unwrap_or_else(|| serde_json::from_slice(crate::web::file("kit.json").expect("built in").1).expect("made by our own build"));
+    let (game, files): (Map<String, Value>, Map<String, Value>) = files.into_iter().partition(|(name, _)| name.starts_with("game/"));
     let version = hash(Value::Object(files.clone()).to_string());
-    Kit { files, version }
+    Kit { files, game, version }
 });
+/// What draws a weapon in one kind of game, such as `neoforge-1.21.1`.
+pub fn renderer(game: &str) -> String { KIT.game.get(&format!("game/{game}/AnimatedWeapons.java")).and_then(Value::as_str).unwrap_or("").replace('\r', "") }
 pub fn page(name: &str) -> String { KIT.files.get(name).and_then(Value::as_str).unwrap_or("").trim().to_string() }
 
 /// The files inside a model, if it is still just as they made it. Somebody who has worked on it in Blockbench would lose that

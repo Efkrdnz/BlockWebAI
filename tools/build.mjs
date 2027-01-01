@@ -57,8 +57,13 @@ async function blockbench() {
 	for (const part of ['assets', 'css', 'font', 'lib', 'favicon.png']) cpSync(join(source, part), join(out, part), { recursive: true });
 	mkdirSync(join(out, 'dist'));
 	cpSync(join(source, 'dist/bundle.js'), join(out, 'dist/bundle.js'));
-	const page = readFileSync(join(source, 'index.html'), 'utf8');
-	const changed = page.replace(/\s*<link rel="manifest"[^>]*>/, '').replace('<head>', '<head>\n\t<script src="desk/boot.js"></script>').replace('</body>', '\t<script type="module">import(new URLSearchParams(location.search).has("film") ? "./desk/film.js" : "./desk/agent.js")</script>\n</body>');
+	page();
+}
+/** Blockbench's own page with our first line in front and our work behind. Always written anew: it has changed before without the rest. */
+function page() {
+	const source = checkout('blockbench'), out = join(dist, 'bb');
+	const theirs = readFileSync(join(source, 'index.html'), 'utf8');
+	const changed = theirs.replace(/\s*<link rel="manifest"[^>]*>/, '').replace('<head>', '<head>\n\t<script src="desk/boot.js"></script>').replace('</body>', '\t<script type="module">import(new URLSearchParams(location.search).has("film") ? "./desk/film.js" : "./desk/agent.js")</script>\n</body>');
 	if (!changed.includes('desk/boot.js') || !changed.includes('desk/agent.js')) throw new Error("Blockbench's page looks different now.");
 	writeFileSync(join(out, 'index.html'), changed);
 }
@@ -148,7 +153,8 @@ function python() {
 mkdirSync(dist, { recursive: true });
 if (process.argv.includes('--ui')) await ui();
 else {
-	if (!process.argv.includes('--frame')) await blockbench();
+	if (process.argv.includes('--frame')) page();
+	else await blockbench();
 	await Promise.all([engine(), process.env.NO_UI ? null : ui()]);
 	python();
 }

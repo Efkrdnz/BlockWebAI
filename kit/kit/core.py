@@ -33,7 +33,7 @@ class Q:
     s       way along the body (blades, lofts: 0..1)     a     way round it 0..1        e    blades: 0 at the edge .. 1 at the back; plates: distance from the outline     edge_on  True on narrow sides"""
     def __init__(s, P, L, n, size, t, face):
         s.P = P; s.u, s.v, s.w = P[..., 0], P[..., 1], P[..., 2]; s.x, s.y, s.z = L[..., 0], L[..., 1], L[..., 2]; s.lx, s.ly, s.lz = (float(k) for k in size); s.n = n; s.t = t; s.face = face
-        s.light = float(np.clip((np.array([n[0], n[1], abs(n[2])]) @ LIGHT - .45) * 1.9, -1, 1)); s.edge_on = abs(n[2]) < .35; s.shape = P.shape[:-1]; s.s = np.zeros(s.shape); s.a = np.zeros(s.shape); s.e = np.zeros(s.shape); s.back = n[2] < 0
+        s.light = float(np.clip((np.array([n[0], n[1], abs(n[2])]) @ LIGHT - .45) * 1.9, -1, 1)); s.edge_on = abs(n[2]) < .35; s.shape = P.shape[:-1]; s.s = np.zeros(s.shape); s.a = np.zeros(s.shape); s.way = s.x + s.lx / 2; s.e = np.zeros(s.shape); s.back = n[2] < 0
     @property
     def rim(s): return np.minimum(s.lx / 2 - np.abs(s.x), s.ly / 2 - np.abs(s.y))          # distance from the border of the piece
     def full(s, k): return np.full(s.shape, float(k))
@@ -89,7 +89,7 @@ def put(under, mask, over): return np.where(np.asarray(mask)[..., None], over, u
 def hole(o, mask): return np.where(np.asarray(mask)[..., None], 0, o).astype(np.uint8)                          # nothing where the mask is
 def tint(o, colour, strength, steps=5, glow=None):
     """light of a colour falls on paint, in clear steps. strength 0..1; glow: from this strength on it shines"""
-    q = np.floor(np.clip(strength, 0, 1) * steps + .5) / steps; r = o.copy(); r[..., :3] = np.rint(o[..., :3] * (1 - q[..., None]) + hexc(colour) * q[..., None])
+    q = np.floor(np.clip(strength, 0, 1) * steps + .5) / steps; o = np.broadcast_to(o, np.broadcast_shapes(np.shape(o), q.shape + (5,))); r = o.copy(); r[..., :3] = np.rint(o[..., :3] * (1 - q[..., None]) + hexc(colour) * q[..., None])
     if glow is not None: r[..., 4] = np.where(q >= glow, 255, o[..., 4])
     return r
 def px(x): return np.floor(np.asarray(x) * CFG['dens'] + 1e-3)          # units -> texel number
@@ -183,10 +183,14 @@ def inset(pts, d):
     for i in range(len(p)):
         a, b = unit(p[i] - p[i - 1]), unit(p[(i + 1) % len(p)] - p[i]); n1, n2 = np.array([-a[1], a[0]]) * s, np.array([-b[1], b[0]]) * s; m = unit(n1 + n2); o.append(p[i] + m * d / max(.45, m @ n1))
     return np.array(o)
+def _inside(p, o):
+    """every corner of p inside o, and no side of it turned round"""
+    d = lambda z: np.roll(z, -1, 0) - z; a, b = d(o), d(p); return bool((np.sum(a * b, 1) > -.05 * np.hypot(*a.T)).all() and (poly(o).sdf(p[:, 0], p[:, 1]) > -.05).all())
 def carve(name, outline_, levels, paint, rim=None, rw=.4, top=None, back=True, w=0, centre=None, grow=.45, live=False, k=1., crease=None):
     """a body carved from the front, like a skull, an axe head, a shield: rings of corners, each further in and higher, joined by flat cut faces. The back is its mirror image.
     levels = [(0, half depth at the outline), (inset, half depth), ...]; an inset between 0 and 1 written as 's.7' scales towards the centre instead. top = paint of the last, flat face. crease = ramp or paint for slim strips on the ridges"""
     outline_ = simplify(outline(outline_), .15) if isinstance(outline_, Shape) else outline_; o = np.asarray(outline_, float)[:, :2]; o = simplify(np.r_[o, o[:1]], .12)[:-1] if len(o) > 24 else o; c = np.asarray(centre if centre is not None else o.mean(0), float); R = [(c + (o - c) * float(l[1:]) if isinstance(l, str) else inset(o, l) if np.ndim(l) == 0 else np.asarray(l, float), z) for l, z in levels]; n = len(o); sh = poly(o)
+    for l, (p, _) in zip(levels, R): np.ndim(l[0]) == 0 and not isinstance(l[0], str) and not _inside(p, o) and print(f"{name}: {l[0]} inwards is deeper than its narrowest part, so pieces stick out. Less, or 's.6' (shrinks to the middle)")
     def ex(q): q.e = sh.sdf(q.u, q.v)
     for sg in ((1, -1) if back else (1,)):
         f = 'f' if sg > 0 else 'b'
@@ -201,13 +205,14 @@ def carve(name, outline_, levels, paint, rim=None, rw=.4, top=None, back=True, w
         if len(R[-1][0]) > 2 and np.ptp(R[-1][0], 0).max() > .3: facet(f'{name}{f}_top', [(*x, w + sg * R[-1][1]) for x in R[-1][0]], top or paint, out=(0, 0, sg), grow=grow, live=live, k=k, extra=ex)
     if rim is not None: a = np.sum(o[:, 0] * np.roll(o[:, 1], -1) - np.roll(o[:, 0], -1) * o[:, 1]); p = o if a > 0 else o[::-1]; rail(name + '_rim', np.c_[p, np.full(len(p), w)], rw, 2 * R[0][1] + .14, rim, tol=.05, side=1, closed=True)
 def _flat(q, tol=.06): q = np.array(q, float); n = np.cross(q[1] - q[0], q[2] - q[0]); return np.linalg.norm(n) < 1e-9 or abs((q[3] - q[0]) @ n) / np.linalg.norm(n) < tol
-def blade(name, edge, back, bevel, flat=None, ridge=.42, thick=2.2, rim='', spine=None, double=False, cuts=9, back_thick=.5, live=False, k=1., tip_sharp=.35):
+def blade(name, edge, back, bevel, flat=None, ridge=.42, thick=2.2, rim='', spine=None, double=False, cuts=9, back_thick=.5, live=False, k=1., tip_sharp=.35, nicks=None):
     """a blade with real cut faces. edge, back = lines from the root to the SAME tip point (smooth through the points given). ridge = where its thickest line lies, 0 edge .. 1 back, number or function of the way.
-    bevel = paint between edge and ridge, flat = between ridge and back. rim = paint of the cutting edge, spine = of the back (double: another edge). In the paint q.s = 0 root .. 1 tip, q.e = 0 edge .. 1 back"""
+    bevel = paint between edge and ridge, flat = between ridge and back. rim = paint of the cutting edge, spine = of the back (double: another edge). nicks = a Shape that is cut out of it, sharp as drawn: broken teeth, notches. In the paint q.s = 0 root .. 1 tip, q.e = 0 edge .. 1 back"""
     E0, B0 = [np.asarray(x, float)[:, :2] for x in (edge, back)]; E, B = [curve(x, .25) if len(x) > 2 else np.linspace(x[0], x[1], 60) for x in (E0, B0)]
     if np.linalg.norm(E[-1] - B[-1]) > .6: raise ValueError(f'{name}: edge and back have to end at the same tip')
     t = np.linspace(0, 1, cuts + 1)**.92; t = np.sort(np.r_[t[:-1], .5 * (t[-2] + 1), 1]); P, S = along(E, t), along(B, t); r = np.array([ridge(x) if callable(ridge) else ridge for x in t])[:, None]; C = P + (S - P) * r; wd = np.linalg.norm(S - P, axis=1); h = thick / 2 * np.sqrt(np.clip(wd / wd.max(), 0, 1)) * (1 - .25 * t); h[-1] = .1; eh = np.full(len(t), .1); bh = eh if double else np.minimum(back_thick, h * .9); Lb = np.hypot(*np.diff(E, axis=0).T).sum()
     flat = flat or bevel; spine = spine or rim or flat; rim = rim or bevel
+    if nicks is not None: cut = lambda p: (lambda pa: lambda q: hole(pa(q), nicks.has(q.u, q.v)))(as_paint(p)); bevel, flat, spine, rim = map(cut, (bevel, flat, spine, rim))
     def ex(q): d, a, _ = line_dist(q.u, q.v, E); g, _, _ = line_dist(q.u, q.v, B); q.s = a / Lb; q.e = d / (d + g + 1e-6); q.d = d
     z = lambda p, w: (p[0], p[1], w)
     for i in range(len(t) - 1):
@@ -251,7 +256,7 @@ def turned(name, profile, paint, sides=8, v=0, w=0, flat=1., rot=None, caps=(Tru
     p = np.array(profile, float); u0, L = p[0, 0], p[-1, 0] - p[0, 0]; m = sides // 2
     for j, ((a, ra), (b, rb)) in enumerate(zip(p[:-1], p[1:])):
         if b - a < .02: continue
-        if abs(ra - rb) < .02 and sides % 2 == 0:
+        if abs(ra - rb) < .02 and sides % 2 == 0 and flat == 1:
             def ex(q): q.way = q.u - u0; q.s = q.way / L; q.a = (np.arctan2((q.w - w) / flat, q.v - v) / (2 * math.pi)) % 1; q.r = ra; q.cap = abs(q.n[0]) > .7
             for i in range(m):
                 t = math.pi * i / m + (0 if rot is None else math.radians(rot)); B = np.array([0, math.cos(t), math.sin(t) * flat]); D = np.array([0, -math.sin(t), math.cos(t) * flat]); wd = 2 * ra * math.tan(math.pi / 2 / m) * np.linalg.norm(B); dp = 2 * ra * np.linalg.norm(D)

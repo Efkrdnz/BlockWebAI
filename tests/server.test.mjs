@@ -84,11 +84,27 @@ class FakeBlockbench {
 	}
 	#act({ act, args }) {
 		this.acts.push([act, args]);
-		if (act === 'compile') return this.cubes ? { facts: this.facts(), content: JSON.stringify({ meta: { creation_time: Date.now(), format_version: '5.0' }, cubes: this.cubes, ...BLADE }) } : null;
-		if (act === 'load') this.cubes = JSON.parse(args[0].content).cubes;
+		if (act === 'compile') return this.cubes ? { facts: this.facts(), content: JSON.stringify({ meta: { creation_time: Date.now(), format_version: '5.0' }, cubes: this.cubes, ...(this.recipe ? { weapon_kit: this.recipe } : {}), ...BLADE }) } : null;
+		if (act === 'load') ({ cubes: this.cubes, weapon_kit: this.recipe } = JSON.parse(args[0].content));
+		if (act === 'load') this.textures = 1;
 		if (act === 'load' || act === 'facts') return this.facts();
+		if (act === 'kit') return this.#kit(args[0]);
+		if (act === 'recipe') this.recipe = args[0];
 		if (act === 'film') return { total: 1, pictures: [PIXEL] };
 		return act === 'render' ? args[0].yaws.map(() => PIXEL) : null;
+	}
+	/** As py/app.py answers, without any Python. The kit itself is asked for once. */
+	#kit({ kit, line, files, model, finish }) {
+		if (kit) this.kit = Object.keys(kit);
+		if (!this.kit) return { need: true };
+		const [does, , idea] = line.split(' ');
+		return {
+			ok: true, said: `did ${does}`, files: does === 'new' ? { 'weapon.py': '# new' } : {},
+			pictures: does ? [PIXEL] : [],
+			...(does === 'sketch' ? { ideas: files['sketch.py'].endsWith('3') ? ['a', 'b', 'c'] : ['b'] } : {}),
+			...(does === 'take' ? { took: idea } : {}),
+			...(model || finish ? { model: JSON.stringify({ cubes: this.cubes + 1, ...BLADE }) } : {}),
+		};
 	}
 	#call(call) {
 		this.calls.push(call);
@@ -258,8 +274,9 @@ test('an old desk opens with its models', { skip: windows || RUN.length > 0 }, a
 const ids = [];
 test('three pictures become three models, two at a time, without another word', { skip: windows || RUN.length > 0 }, async () => {
 	mood({ picky: true, slow: 700 });
-	for (const [file, wish] of [['mor-kılıç.png', 'Thinner'], ['axe.png', ''], ['çekiç.png', '']]) {
-		const answer = await me.get(`/api/new?${new URLSearchParams({ file, wish, quick: false })}`, { method: 'POST', body: picture });
+	// A weapon is made from a file, a creature with the engine's own tools.
+	for (const [file, wish, kind] of [['mor-kılıç.png', 'Thinner', ''], ['axe.png', '', 'creature'], ['çekiç.png', '', 'creature']]) {
+		const answer = await me.get(`/api/new?${new URLSearchParams({ file, wish, kind, quick: false })}`, { method: 'POST', body: picture });
 		assert.equal(answer.status, 200, await answer.clone().text());
 		ids.push((await answer.json()).id);
 	}
@@ -281,7 +298,10 @@ test('three pictures become three models, two at a time, without another word', 
 	const news = me.news.filter(({ event }) => event === 'attention').map(({ data }) => data.what);
 	assert.deepEqual(news, ['finished', 'finished', 'finished']);
 	const folder = join(home, 'desks', ids[0].slice(0, -2), 'session-A');
-	for (const file of ['CLAUDE.md', 'AGENTS.md']) assert.match(readFileSync(join(folder, file), 'utf8'), /# Modelling desk[^]*desk_task[^]*desk_submit/, file);
+	for (const file of ['CLAUDE.md', 'AGENTS.md']) assert.match(readFileSync(join(folder, file), 'utf8'), /# Weapon desk[^]*desk_task[^]*desk_submit/, file);
+	assert.match(readFileSync(join(home, 'desks', ids[1].slice(0, -2), 'session-A/CLAUDE.md'), 'utf8'), /# Modelling desk[^]*desk_task[^]*desk_submit/);
+	assert.match(readFileSync(join(folder, 'weapon/weapon.py'), 'utf8'), /^# \d+\nshape\n/, 'its file is kept');
+	assert.ok(all.filter(({ tool }) => tool === 'desk_file').length >= 4);
 });
 
 test('a finished model is changed by a click, and goes back', { skip: windows || RUN.length > 0 }, async () => {
@@ -311,11 +331,11 @@ test('a finished model is changed by a click, and goes back', { skip: windows ||
 
 test('what it becomes in the game is a choice, and a finished model is made anew for another', { skip: windows || RUN.length > 0 }, async () => {
 	mood({ slow: 100 });
-	assert.deepEqual((await job(ids[0])).made, { kind: 'item', way: 'geckolib-1.21.1' }, 'no answer needed: the AI says what it sees');
+	assert.deepEqual((await job(ids[0])).made, { kind: 'item', way: 'plain-1.21.1' }, 'no answer needed: the AI says what it sees');
 	const other = await me.call('again', ids[0], { kind: 'item', way: 'java-1.20.1' });
 	const made = await reaches(other, 'done', 60_000);
 	assert.deepEqual([made.made, made.still, made.name], [{ kind: 'item', way: 'java-1.20.1' }, true, 'Test blade, other version']);
-	assert.equal((await job(ids[0])).made.way, 'geckolib-1.21.1', 'the first one stays what it is');
+	assert.equal((await job(ids[0])).made.way, 'plain-1.21.1', 'the first one stays what it is');
 	const task = seen().filter(({ tool }) => tool === 'desk_task').at(-1).text;
 	assert.match(task, /java_block\.1_20_1[^]*22\.5/);
 	assert.ok(seen().some(({ look }) => look?.includes('It is for plain Minecraft')), 'the second look knows it');
@@ -484,7 +504,7 @@ test("only the model's own AI gets in, and it keeps to the order", { skip: windo
 	assert.equal(await ask(ids[0], { ...key(door), host: `a.localhost:${port}` }), 404);
 	assert.equal(await ask('none.A', key(door)), 403);
 	mood({ slow: 4000 });
-	const id = await me.call('describe', 'an anvil', {});
+	const id = await me.call('describe', 'an anvil', { kind: 'block' });
 	await me.until(() => me.frames.get(id)?.start, 'its Blockbench');
 	own = me.frames.get(id);
 	await wait(1200);

@@ -50,6 +50,24 @@ class Tools {
 	}
 }
 const PARTS = [{ name: 'Blade', bones: ['blade'] }, { name: 'Grip', bones: ['grip'] }];
+/** A weapon is made from a file, see src/kit.rs. */
+async function fromFile(tools, stage, task) {
+	if (stage === 'shape') {
+		if (task.includes('# 1. Idea')) {
+			await tools.call('desk_kit', { run: 'new X --kind sword' });
+			await tools.call('desk_file', { file: 'sketch.py', text: 'IDEAS = 3', run: 'sketch X' });
+			await tools.call('desk_file', { file: 'sketch.py', text: 'IDEAS = 1', run: 'sketch X' });
+			await tools.call('desk_kit', { run: 'take b' });
+		}
+		await tools.call('desk_plan', { name: 'Test blade', parts: PARTS.map(({ name }) => ({ name })) });
+		await tools.call('desk_progress', { part: 'Blade' });
+	}
+	const there = await tools.call('desk_file', { file: 'weapon.py' });
+	await tools.call('desk_file', { file: 'weapon.py', label: `${stage} ${Date.now() % 1000}`, ...(there.bad || stage === 'shape' ? { text: `# ${Date.now()}\nshape` } : { change: [{ old: '\nshape', new: `\nshape\n# ${stage} ${Date.now()}` }] }), run: 'look X --clay' });
+	await wait(mood().slow ?? 0);
+	const handIn = () => tools.call('desk_submit', { stage, summary: `The ${stage} is there.`, parts: PARTS });
+	if (!(await handIn()).text.includes('is handed in')) await handIn();
+}
 async function build(tools, stage) {
 	let picture;
 	const label = `${stage} ${Date.now() % 1000}`;
@@ -96,7 +114,7 @@ async function turn(tools, text, count) {
 	if (!tools) {
 		seen({ look: text, count });
 		if (text.includes('Above are designs for it')) return say({ type: 'result', is_error: false, result: '{"best": "b", "why": "It is broad.", "improve": ["Break the tip."]}' });
-		if (text.includes('has typed this into a program')) return say({ type: 'result', is_error: false, result: JSON.stringify(text.includes('from this episode') ? { things: ['Spear', 'Orb', 'Blade'].map((name) => ({ name, brief: `high detail ${name}` })), unseen: text.includes('have none') ? null : 'this episode' } : { things: [{ name: 'One', brief: 'one' }], unseen: null }) });
+		if (text.includes('has typed this into a program')) return say({ type: 'result', is_error: false, result: JSON.stringify(text.includes('from this episode') ? { things: ['Spear', 'Orb', 'Blade'].map((name) => ({ name, brief: `high detail ${name}`, kind: 'item' })), unseen: text.includes('have none') ? null : 'this episode' } : { things: [{ name: 'One', brief: 'one', kind: 'item' }], unseen: null }) });
 		// The order of a film, and what it thinks of the film.
 		if (text.includes('gets a timelapse') || text.includes('has gone through your order')) return say({ type: 'result', is_error: false, result: `Here it is: ${existsSync(join(place, 'order.json')) ? readFileSync(join(place, 'order.json'), 'utf8') : JSON.stringify({ steps: [{ do: 'build', what: 'body' }], ending: {} })}` });
 		if (text.includes('This is your film')) return say({ type: 'result', is_error: false, result: '{"good": true}' });
@@ -107,7 +125,8 @@ async function turn(tools, text, count) {
 	seen({ asked: text });
 	const task = await tools.call('desk_task');
 	const stage = text.includes('wants it changed') && text.includes('is finished') ? 'change' : /(shape|texture|animation): you are here/.exec(task.text)?.[1] ?? 'change';
-	await build(tools, stage);
+	if (existsSync('CLAUDE.md') && readFileSync('CLAUDE.md', 'utf8').startsWith('# Weapon desk')) await fromFile(tools, stage, task.text);
+	else await build(tools, stage);
 	say({ type: 'assistant', message: { content: [{ type: 'text', text: 'Handed in.' }] } });
 	say({ type: 'result', is_error: false, result: 'Handed in.' });
 }

@@ -243,7 +243,7 @@ fn opening(session: &Session, again: bool) -> String {
 
 /// The model from some sides, as it is dressed at the moment.
 async fn sides(session: &Session, yaws: &[i32]) -> Vec<Value> {
-    let pictures = session.act("render", json!([{ "yaws": yaws, "pitch": 12, "size": 860, "type": "image/png", "paper": PAPER }])).await.unwrap_or_default();
+    let pictures = session.act("render", json!([{ "yaws": yaws, "pitch": 12, "size": 740, "type": "image/png", "paper": PAPER }])).await.unwrap_or_default();
     pictures.as_array().into_iter().flatten().filter_map(|url| Some(picture(&from_url(url.as_str()?)?))).collect()
 }
 fn picture(png: &[u8]) -> Value {
@@ -259,9 +259,11 @@ async fn near(session: &Session) -> Vec<Value> {
     all
 }
 /// What the second look will see of the model, the way tools send pictures.
+/// Whoever builds from a file looks closely all the time, with the kit's own pictures: for them the whole from all sides and
+/// one row from near.
 pub async fn sights(session: &Session) -> Vec<Value> {
     let mut all = sides(session, &[0, 40, 90, 180, 215]).await;
-    all.extend(near(session).await);
+    all.extend(near(session).await.into_iter().skip(if session.by_file() { 3 } else { 0 }));
     all.into_iter().map(|one| json!({ "type": "image", "data": one["source"]["data"], "mimeType": one["source"]["media_type"] })).collect()
 }
 pub async fn moments(session: &Session) -> Vec<Value> {
@@ -365,14 +367,18 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         }
     } else {
         // The engine turns the picture upright and lays both on one scale. Without a picture it has nothing to say.
-        if session.by_file() && let Some(path) = session.picture_file(refs.first().map_or("", String::as_str)) { let _ = session.tool("bb_reference", json!({ "picture": path })).await; }
+        if session.by_file() && let Some(path) = session.picture_file(refs.first().map_or("", String::as_str)) { 
+            // Our own drawing stands upright already; turning it once more would only tilt it.
+            let drawn = session.desk(|desk| desk.data.refs.iter().any(|item| item.kind == "design")).unwrap_or(false);
+            let _ = session.tool("bb_reference", json!({ "picture": path, "up": if drawn { "as_is" } else { "auto" } })).await;
+        }
         if !refs.is_empty() && let Ok(result) = session.tool("bb_match", json!({})).await && result["isError"] != true {
             content.push(words("Both upright on one scale. Red: missing in the model, blue: too much, amber: other colour."));
             for part in result["content"].as_array().into_iter().flatten() {
                 content.push(if part["type"] == "image" { message_picture(part) } else { words(measured(part["text"].as_str().unwrap_or(""), stage)) });
             }
         }
-        content.push(words("THE MODEL: front, at an angle, from the side, back, back at an angle:"));
+        content.push(words("THE MODEL: front, at an angle, from the side, back, back at an angle. These are shaded under a dim light: judge colours by the comparison above, where there is one."));
         content.extend(sides(session, &[0, 40, 90, 180, 215]).await);
         content.push(words("CLOSE-UPS from the front, then at an angle, top to bottom:"));
         content.extend(near(session).await);
@@ -486,7 +492,7 @@ fn pieces(png: &[u8]) -> Vec<Vec<u8>> {
     (0..3).filter_map(|n| {
         let piece = if tall >= wide { image::imageops::crop_imm(&whole, left, top + tall * n / 3, wide, (tall / 3).max(1)) } else { image::imageops::crop_imm(&whole, left + wide * n / 3, top, (wide / 3).max(1), tall) }.to_image();
         let mut out = std::io::Cursor::new(vec![]);
-        image::DynamicImage::ImageRgba8(piece).thumbnail(900, 900).write_to(&mut out, image::ImageFormat::Png).ok()?;
+        image::DynamicImage::ImageRgba8(piece).thumbnail(740, 740).write_to(&mut out, image::ImageFormat::Png).ok()?;
         Some(out.into_inner())
     }).collect()
 }

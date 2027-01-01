@@ -1,6 +1,6 @@
 """Between BlockWebAI and the weapon kit. The kit stays as it is, so that a newer one takes its place; what the desk wants
 differently stands here: ideas in colour, and a model the way the desk keeps it. Everything lies in the browser's memory."""
-import argparse, contextlib, importlib, io, json, os, sys, traceback
+import argparse, contextlib, importlib, io, json, os, re, sys, traceback
 import numpy as np
 KIT = '/kit'
 NOT_HERE = {'doctor': '', 'film': 'The desk shows the movement to the user.', 'zip': 'The desk saves the model for the game.', 'mod': 'The desk saves the model for the game.', 'attacks': 'Not yet in this program.', 'build': 'The desk builds by itself when you hand in the animation.'}
@@ -48,7 +48,7 @@ def go(name, files, line='', model=False, finish=False):
 
 def clean(said):
     """without places on a disk that is not there, and without what the desk does by itself"""
-    drop = ('weapons/', 'attacks.py is there', '- bones that never move', '- no idle', '- no swing', 'motion was checked on an older build')
+    drop = ('weapons/', 'attacks.py is there', '- bones that never move', '- no idle', '- no swing', '- motion was checked on an older build')
     return '\n'.join(l for l in said.split('\n') if l.strip() and not l.startswith(drop))
 
 
@@ -63,6 +63,7 @@ def command(name, home, words, line):
     if do == 'hand' and stale(name, home): wk.build(argparse.Namespace(name=name))
     sys.argv = ['wk.py'] + words
     wk.main()
+    if do == 'new': print('sketch.py is ready for your ideas. weapon.py begins like this; its colours, shapes and motion are yours:\n' + open(f'{home}/weapon.py', encoding='utf-8').read())
 
 
 def stale(name, home):
@@ -150,5 +151,8 @@ def take(wk, name, home, which):
     parts = all_[which]; b = bounds(parts); k = min(1300 / (b[2] - b[0]), 1300 / (b[3] - b[1]), 40); W, H = int((b[2] - b[0]) * k) + 60, int((b[3] - b[1]) * k) + 60
     rgb, a = draw(parts, (W, H), k); im = np.dstack([np.rint(rgb), np.rint(a * 255)]).clip(0, 255).astype(np.uint8)
     Image.fromarray(np.rot90(im)).save(f'{home}/out/design.png')
-    print(f'{b[2] - b[0]:.0f} long, {b[3] - b[1]:.0f} high')
+    L = b[2] - b[0]; print(f'{L:.0f} long, {b[3] - b[1]:.0f} high')
+    from kit import check
+    kind = re.search(r"kind='(\w+)'", open(f'{home}/weapon.py', encoding='utf-8').read()); lo, hi = check.LENGTH.get(kind[1] if kind else '', (0, 999))
+    if not lo * .9 <= L <= hi * 1.1: print(f'A {kind[1]} is built {lo} to {hi} units long: make it {(lo + hi) / 2 / L:.2f} times as large, all of it')
     return {'took': which}

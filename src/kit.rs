@@ -239,7 +239,7 @@ pub fn own() -> Vec<Value> {
     vec![
         json!({
             "name": "desk_file", "title": "Write the weapon's file", "annotations": { "title": "Write the weapon's file", "readOnlyHint": false, "openWorldHint": false },
-            "description": "sketch.py or weapon.py. text writes it whole, change replaces pieces that stand in it exactly once, neither shows it. weapon.py is built at once and appears in Blockbench; a mistake comes back with its line. run: a command of desk_kit to do right after.",
+            "description": "sketch.py or weapon.py. text writes it whole, change replaces pieces that stand in it exactly once, with neither you get it to read. weapon.py is built at once and appears in Blockbench; a mistake comes back with its line. run: a command of desk_kit to do right after.",
             "inputSchema": { "type": "object", "required": ["file"], "additionalProperties": false, "properties": {
                 "file": { "type": "string", "enum": FILES },
                 "text": { "type": "string" },

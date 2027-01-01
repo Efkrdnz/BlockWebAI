@@ -8,3 +8,4 @@ The design is binding in outline, proportion and main colours; depth, finish and
 - Texture stage: now draw on it, as the page says under Paint. The back counts like the front.
 Write weapon.py with desk_file and give it run: "look NAME --clay" (later "look NAME"), then you see it in the same answer.
 Before you hand in, `check NAME` runs by itself and you see what the second pair of eyes will see.
+Pictures are what this costs: send several changes together, look once, and after a small one at one view only.

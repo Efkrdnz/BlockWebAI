@@ -10,12 +10,12 @@
   python wk.py hand NAME                    after build: inventory, in the hand, the swing tick by tick
   python wk.py film NAME                    after build: GIFs for a person to look at
   python wk.py attacks NAME                 after build: own hold and a chain of cuts for the left click (weapons/NAME/attacks.py)
-  python wk.py mod NAME PATH_TO_MOD         puts weapon and renderer into a mod (--version 1.21.4 | 1.21.1 | 1.20.1, default: found out)
+  python wk.py mod NAME PATH_TO_MOD         puts weapon and renderer into a mod (--version 1.21.1 | 1.21.4 | 1.20.1, default: found out)
   python wk.py zip NAME                     a zip with weapon, renderer and steps (--version)
 """
 import argparse, os, re, shutil, sys, time
 from pathlib import Path
-HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); VERS = {'1.21.4': 'neoforge-1.21.4', '1.21.1': 'neoforge-1.21.1', '1.20.1': 'forge-1.20.1'}
+HERE = Path(__file__).resolve().parent; sys.path.insert(0, str(HERE)); VERS = {'1.21.1': 'neoforge-1.21.1', '1.21.4': 'neoforge-1.21.4', '1.20.1': 'forge-1.20.1'}
 if hasattr(sys.stdout, 'reconfigure'): sys.stdout.reconfigure(encoding='utf-8', errors='replace')
 def stop(t): print(t); sys.exit(1)
 def folder(n): d = HERE / 'weapons' / n; return d if d.exists() else stop(f'there is no weapons/{n}. First: python wk.py new {n} --kind sword')
@@ -59,11 +59,11 @@ def look(a):
     view = load(a.name); k = dict(clay=a.clay, fx=not (a.nofx or a.clay), tick=a.tick, anim='misc.idle' if 'misc.idle' in view.motion.ANIMS and not a.clay else None); ims = []; names = a.views.split(',') if a.views else ['front', 'angle', 'side'] if not a.zoom else ['front', 'angle']
     for v in names:
         if v not in view.VIEWS: stop('views: ' + ', '.join(view.VIEWS))
-        o = dict(view.VIEWS[v]); W = 1100
+        o = dict(view.VIEWS[v]); W = 900
         if a.zoom:
-            from kit import core; u0, u1 = a.zoom; q = [b.c[1] + k * b.size[1] / 2 for b in core.BOXES if u0 < b.c[0] < u1 and not core.BONES[b.bone].get('fx') for k in (-1, 1)] or [0]; m = (min(q) + max(q)) / 2; h = min(max((u1 - u0) * .16, (max(q) - min(q)) * .54), (u1 - u0) * .36); z = (-u1, m - h, -u0, m + h) if v == 'back' else (u0, m - h, u1, m + h); z = z if v != 'angle' else (u0 * .87 - 1, m - h, u1 * .87 + 1, m + h); im = safe(a.name, view.shot, size=(W, int(W * 2 * h / (u1 - u0))), view=z, **o, **k)
+            from kit import core; u0, u1 = a.zoom; q = [b.c[1] + k * b.size[1] / 2 for b in core.BOXES if u0 < b.c[0] < u1 and not core.BONES[b.bone].get('fx') for k in (-1, 1)] or [0]; m = (min(q) + max(q)) / 2; h = min(max((u1 - u0) * .16, (max(q) - min(q)) * .54), (u1 - u0) * .8); W = int(min(1100, (1.2e6 / len(names) / (2 * h / (u1 - u0))) ** .5)); z = (-u1, m - h, -u0, m + h) if v == 'back' else (u0, m - h, u1, m + h); z = z if v != 'angle' else (u0 * .87 - 1, m - h, u1 * .87 + 1, m + h); im = safe(a.name, view.shot, size=(W, int(W * 2 * h / (u1 - u0))), view=z, **o, **k)
         else:
-            im = safe(a.name, view.shot, size=(W, 40), ss=1, **o, **k); b = im.info['view']; H = int(min(520, max(90, W * (b[3] - b[1]) / (b[2] - b[0])))); im = safe(a.name, view.shot, size=(W, H), **o, **k)
+            im = safe(a.name, view.shot, size=(W, 40), ss=1, **o, **k); b = im.info['view']; H = int(min(430, max(90, W * (b[3] - b[1]) / (b[2] - b[0])))); im = safe(a.name, view.shot, size=(W, H), **o, **k)
         ims.append(view.tag(im, v))
     from kit import core; save(view.stack(ims), a.name, 'clay.png' if a.clay else 'zoom.png' if a.zoom else 'look.png'); print(len(core.BOXES), 'cubes,', len(core.BONES), 'bones')
 def check(a):
@@ -112,7 +112,7 @@ def attacks(a):
     chain.run(d, a.name, a.slow)
 def steps(ver, n): return (HERE / 'game' / VERS[ver] / 'STEPS.txt').read_text(encoding='utf-8').replace('NAME', n)
 def zip_(a):
-    import zipfile; ver = a.version or '1.21.4'; gv, it = item(a.name); g = folder(a.name) / 'out' / 'game' / a.name; p = folder(a.name) / 'out' / f'{a.name}-{VERS[ver]}.zip'
+    import zipfile; ver = a.version or '1.21.1'; gv, it = item(a.name); g = folder(a.name) / 'out' / 'game' / a.name; p = folder(a.name) / 'out' / f'{a.name}-{VERS[ver]}.zip'
     with zipfile.ZipFile(p, 'w', zipfile.ZIP_DEFLATED) as z:
         for f in ('weapon.json', 'texture.png'): z.write(g / f, f'animated_weapons/{a.name}/{f}')
         z.write(HERE / 'game' / VERS[ver] / 'AnimatedWeapons.java', 'AnimatedWeapons.java'); z.writestr('STEPS.txt', steps(ver, a.name)); z.write(folder(a.name) / 'out' / f'{a.name}.bbmodel', f'{a.name}.bbmodel')
@@ -120,7 +120,7 @@ def zip_(a):
 def mod(a):
     from kit import install; m = Path(a.path).expanduser()
     if not (m / 'src/main/java').is_dir(): stop(f'{m} has no src/main/java. Give the folder with build.gradle')
-    ver = a.version or install.version(m) or stop('cannot tell the Minecraft version. Add --version 1.21.4, 1.21.1 or 1.20.1'); modid = install.put(m, HERE / 'game' / VERS[ver] / 'AnimatedWeapons.java', 'forge' if ver == '1.20.1' else 'neoforge', a.modid); item(a.name); g = folder(a.name) / 'out' / 'game' / a.name; t = m / 'src/main/resources/assets' / modid / 'animated_weapons' / a.name; t.mkdir(parents=True, exist_ok=True)
+    ver = a.version or install.version(m) or stop('cannot tell the Minecraft version. Add --version 1.21.1, 1.21.4 or 1.20.1'); modid = install.put(m, HERE / 'game' / VERS[ver] / 'AnimatedWeapons.java', 'forge' if ver == '1.20.1' else 'neoforge', a.modid); item(a.name); g = folder(a.name) / 'out' / 'game' / a.name; t = m / 'src/main/resources/assets' / modid / 'animated_weapons' / a.name; t.mkdir(parents=True, exist_ok=True)
     for f in ('weapon.json', 'texture.png'): shutil.copy2(g / f, t / f)
     print(f'copied to {t}\nStill to do, if the item is not there yet:\n' + steps(ver, a.name).split('ITEM\n')[1].replace('<modid>', modid))
 def main():

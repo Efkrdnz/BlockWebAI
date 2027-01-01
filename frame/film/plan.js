@@ -321,6 +321,9 @@ function posing(piece, prev, n, off) {
 
 // ---- the texture
 
+/** As good as nothing there. */
+const CLEAR = 10;
+
 /** The first picture of a texture that may be a strip of many, as RGBA, and where each face lies on it. */
 export class Painter {
 	/** @param {{ sheets: { data: Uint8ClampedArray, width: number, height: number, uv: [number, number] }[], faces(piece: any): { sheet: number, uv: number[], side: string }[] }} paper */
@@ -338,11 +341,32 @@ export class Painter {
 		for (const piece of pieces) {
 			const tint = PASTEL[sum([...piece.kind].map((letter) => letter.charCodeAt(0))) % PASTEL.length];
 			for (const face of this.paper.faces(piece)) {
-				const [x0, y0, x1, y1] = this.rect(face), { blank, width } = this.paper.sheets[face.sheet], light = LIGHT[face.side] ?? 1;
-				for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = 4 * (y * width + x); for (let c = 0; c < 3; c++) blank[o + c] = tint[c] * light; blank[o + 3] = 255; }
+				const [x0, y0, x1, y1] = this.rect(face), { blank, data, width } = this.paper.sheets[face.sheet], light = LIGHT[face.side] ?? 1;
+				for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = 4 * (y * width + x); for (let c = 0; c < 3; c++) blank[o + c] = tint[c] * light; blank[o + 3] = data[o + 3] > CLEAR ? 255 : 0; }
 			}
 		}
 		return this.paper.sheets.map((sheet) => sheet.blank);
+	}
+	/** Whether flat pieces get their outline from the picture on them. Without it a wheel stands there as a square until it is painted. */
+	cut(pieces) {
+		return pieces.some((piece) => this.paper.faces(piece).some((face) => {
+			const [x0, y0, x1, y1] = this.rect(face), { data, width } = this.paper.sheets[face.sheet];
+			let clear = 0;
+			for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (data[4 * (y * width + x) + 3] <= CLEAR) clear++;
+			return clear > 12 && clear > 0.08 * (x1 - x0) * (y1 - y0);
+		}));
+	}
+	/** Every face in one plain colour and cut to its outline: what the building is done with where pieces are cut out. */
+	plain(pieces, colour) {
+		const sheets = this.paper.sheets.map((sheet) => new Uint8ClampedArray(sheet.data.length));
+		for (const piece of pieces) {
+			const tint = colour(piece);
+			for (const face of this.paper.faces(piece)) {
+				const [x0, y0, x1, y1] = this.rect(face), { data, width } = this.paper.sheets[face.sheet], out = sheets[face.sheet];
+				for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const o = 4 * (y * width + x); if (data[o + 3] > CLEAR) out.set([...tint, 255], o); }
+			}
+		}
+		return sheets;
 	}
 	/** Flat colour by the bucket, then broad patches, then the pixels, face after face in strokes. */
 	paint(pieces, frames, order) {
@@ -379,6 +403,7 @@ export class Painter {
 				const base = any ? mean : part, flat = base.map((v, c) => v * 0.55 + part[c] * 0.45), wide = [0, 3, 2][stage];
 				const one = (x, y) => {
 					const o = (y + y0) * width + x + x0;
+					if (data[4 * o + 3] <= CLEAR) return put(o, 0, 0, 0, 0);
 					if (stage === 0) return put(o, ...flat, 255);
 					if (stage === 2) return put(o, data[4 * o], data[4 * o + 1], data[4 * o + 2], data[4 * o + 3]);
 					const q = 4 * ((Math.min(Math.floor(y / 3) * 3 + 1, h - 1) + y0) * width + Math.min(Math.floor(x / 3) * 3 + 1, w - 1) + x0);

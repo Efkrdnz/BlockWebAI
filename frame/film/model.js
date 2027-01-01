@@ -95,7 +95,12 @@ export function matcher(pattern) {
 		return (piece) => { for (let up = piece.bone; up; up = up.parent) if (bone.test(up.name)) return true; return at < 0 && bone.test(piece.name); };
 	}
 	const bone = make(text.slice(0, at).split('/').pop()), name = make(text.slice(at + 1));
-	return (piece) => bone.test(piece.bone?.name ?? '') && name.test(piece.name);
+	return (piece) => {
+		if (bone.test(piece.bone?.name ?? '') && name.test(piece.name)) return true;
+		// "shaft/wheel" may also be the bone wheel in the bone shaft, as the list of bones writes it.
+		for (let up = piece.bone; up; up = up.parent) if (name.test(up.name) && bone.test(up.parent?.name ?? '')) return !/^\*+$/.test(text.slice(at + 1));
+		return false;
+	};
 }
 export function pick(model, patterns) {
 	const tests = [patterns ?? []].flat().map(matcher);

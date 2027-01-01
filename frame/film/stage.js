@@ -16,6 +16,8 @@ const turn = new MessageChannel();
 const tidyName = (name) => String(name).replace(/\.\w+$/, '');
 const TOOLS = { add: 'resize_tool', resize: 'resize_tool', copy: 'move_tool', move: 'move_tool', rotate: 'rotate_tool', done: 'move_tool' };
 const GROUND = '#343b47';
+/** One of the eight marker colours for all pieces of a kind. */
+const kindColour = (name) => [...name.replace(/\d/g, '')].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 0) % 8;
 
 export class Stage {
 	/** @param {boolean} tall a picture for a phone: the view above, the panels below it */
@@ -138,6 +140,13 @@ export class Stage {
 		// The last run may have ended with everything folded away.
 		this.unfold();
 		this.pale = painter.pale(this.model.pieces);
+		// Flat pieces with a drawn outline are built with that outline: on a sheet in Blockbench's own marker colours.
+		this.spot = null;
+		if (painter.cut(this.model.pieces)) {
+			const colours = markerColors.map(({ pastel }) => [1, 3, 5].map((at) => parseInt(pastel.slice(at, at + 2), 16)));
+			await this.#lay(painter.plain(this.model.pieces, ({ element }) => colours[kindColour(element.name)]));
+			if (Format.single_texture) this.spot = this.#spot();
+		}
 		this.view = Preview.selected;
 		if (this.view.isOrtho) this.view.setProjectionMode(false);
 		if (Format.display_mode !== undefined) Project.view_mode = 'textured';
@@ -286,7 +295,7 @@ export class Stage {
 		const element = this.data.elements[i], bone = this.model.pieces.find((piece) => piece.i === i)?.bone ?? this.model.others.find((one) => one.i === i)?.bone;
 		const Type = OutlinerElement.types[element.type ?? 'cube'] ?? Cube, copy = structuredClone(element);
 		for (const face of Object.values(copy.faces ?? {})) if (face.texture !== null && face.texture !== undefined) { const sheet = this.sheetOf(face); face.texture = this.drawn[sheet]?.uuid ?? false; }
-		if (Type === Cube) copy.color = [...element.name.replace(/\d/g, '')].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 0) % 8;
+		if (Type === Cube) copy.color = kindColour(element.name);
 		const made = new Type(copy, element.uuid);
 		made.visibility = !(bone && this.dark?.(bone));
 		made.addTo(bone ? this.folder(bone.order) : 'root').init();
@@ -308,7 +317,8 @@ export class Stage {
 		if (!cube) {
 			cube = new Cube({ name, from: [0, 0, 0], to: [1, 1, 1], box_uv: false, autouv: 0, color: 0 });
 			cube.addTo('root').init();
-			for (const face of Object.values(cube.faces)) face.texture = false;
+			// Where all faces share one sheet, a rough block takes the colour of one point on it.
+			for (const face of Object.values(cube.faces)) this.spot ? Object.assign(face, { texture: this.drawn[0].uuid, uv: [...this.spot] }) : (face.texture = false);
 			this.blocks.set(name, cube);
 		}
 		this.tool(tool);
@@ -378,16 +388,7 @@ export class Stage {
 		if (!k) {
 			this.want = { x: 0.5, y: 0.5, z: 1 };
 			this.none();
-			const canvas = document.createElement('canvas');
-			for (const [s, sheet] of this.sheets.entries()) {
-				Object.assign(canvas, { width: sheet.width, height: sheet.height });
-				canvas.getContext('2d').putImageData(new ImageData(this.pale[s], sheet.width, sheet.height), 0, 0);
-				const texture = new Texture({ ...sheet.texture, source: undefined, frame_time: 1, uv_width: sheet.uv[0], uv_height: sheet.uv[1] }, sheet.uuid);
-				texture.fromDataURL(canvas.toDataURL());
-				texture.add(false);
-				await this.#loaded(texture);
-				this.drawn[s] = texture;
-			}
+			await this.#lay(this.pale);
 			for (const [i, made] of this.cubes) for (const [side, face] of Object.entries(made.faces ?? {})) {
 				const sheet = this.sheetOf(this.data.elements[i].faces?.[side] ?? {});
 				if (sheet !== undefined) face.texture = this.drawn[sheet].uuid;
@@ -401,6 +402,28 @@ export class Stage {
 			this.drawn[0]?.select();
 			BarItems.brush_tool.select();
 		}
+	}
+	/** Puts a picture on every sheet, and makes the sheets the first time. */
+	async #lay(pictures) {
+		const canvas = document.createElement('canvas');
+		for (const [s, sheet] of this.sheets.entries()) {
+			Object.assign(canvas, { width: sheet.width, height: sheet.height });
+			canvas.getContext('2d').putImageData(new ImageData(pictures[s], sheet.width, sheet.height), 0, 0);
+			const old = this.drawn[s], texture = old ?? new Texture({ ...sheet.texture, source: undefined, frame_time: 1, uv_width: sheet.uv[0], uv_height: sheet.uv[1] }, sheet.uuid);
+			texture.fromDataURL(canvas.toDataURL());
+			if (!old) texture.add(false);
+			await this.#loaded(texture);
+			this.drawn[s] = texture;
+		}
+	}
+	/** One point in the middle of a face of the first sheet, where the colour is the same all round. */
+	#spot() {
+		for (const piece of this.model.pieces) for (const { sheet, uv } of this.paper.faces(piece)) {
+			if (sheet) continue;
+			const { width, height, uv: [across, down], data } = this.sheets[0], x = (uv[0] + uv[2]) / 2, y = (uv[1] + uv[3]) / 2, at = 4 * (Math.floor((y * height) / down) * width + Math.floor((x * width) / across));
+			if (Math.min(Math.abs(uv[2] - uv[0]) * width / across, Math.abs(uv[3] - uv[1]) * height / down) > 4 && data[at + 3] > 200) return [x, y, x + 0.01, y + 0.01];
+		}
+		return null;
 	}
 	async #loaded(texture) {
 		for (let i = 0; i < 200 && !(texture.img?.complete && texture.img.naturalWidth && texture.canvas?.width === texture.img.naturalWidth); i++) await wait(10);

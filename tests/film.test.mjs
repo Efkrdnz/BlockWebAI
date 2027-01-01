@@ -1,9 +1,9 @@
 // The order of a film and the plan made of it, worked out without Blockbench on a small lantern of our own.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { read } from '../frame/film/model.js';
+import { pick, read } from '../frame/film/model.js';
 import { check, digest, plain } from '../frame/film/order.js';
-import { FPS, plan } from '../frame/film/plan.js';
+import { FPS, Painter, plan } from '../frame/film/plan.js';
 
 const side = (n) => ({ uv: [n % 32, 0, (n % 32) + 1, 1], texture: 0 });
 function lantern() {
@@ -79,4 +79,23 @@ test('a plan is as long as it was wished, and its view jumps while work is sped 
 	const short = plan(model, order, options(model, { ending: false }));
 	assert.ok(short.total < total && !short.film.some((step) => step.op === 'final'));
 	assert.deepEqual(plan(model, order, options(model)).film.map((step) => step.end), film.map((step) => step.end), 'the same film each time, or two could not share the work');
+});
+
+test('a bone is found by its own name and with the bone it hangs in', () => {
+	const model = lantern(), names = (what) => pick(model, [what]).map((piece) => piece.name);
+	assert.deepEqual(names('lantern/chain'), names('chain'));
+	assert.equal(names('chain').length, 6);
+	assert.deepEqual(names('lantern/*'), [], 'only what lies in the bone itself');
+});
+
+test('a piece that is cut out has its outline before it is painted', () => {
+	const model = lantern(), sheet = { width: 32, height: 32, uv: [32, 32], data: new Uint8ClampedArray(32 * 32 * 4).fill(200) };
+	const clear = (x, y) => 4 * (y * 32 + x) + 3, whole = { sheets: [sheet], faces: () => [{ sheet: 0, uv: [0, 0, 16, 16], side: 'north' }] };
+	assert.equal(new Painter(whole, () => 0.5).cut(model.pieces), false);
+	for (let y = 0; y < 6; y++) for (let x = 0; x < 6; x++) sheet.data[clear(x, y)] = 0;
+	const painter = new Painter(whole, () => 0.5);
+	assert.equal(painter.cut(model.pieces), true);
+	for (const picture of [painter.pale(model.pieces)[0], painter.plain(model.pieces, () => [1, 2, 3])[0]]) assert.deepEqual([picture[clear(2, 2)], picture[clear(9, 9)], picture[clear(20, 20)]], [0, 255, 0]);
+	painter.paint(model.pieces.slice(0, 1), 40, 'up');
+	for (const { index, rgba } of painter.ink()) index.forEach((o, n) => assert.equal(rgba[4 * n + 3] > 0, sheet.data[4 * o + 3] > 0, 'the bucket stays inside the outline'));
 });

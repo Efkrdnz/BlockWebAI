@@ -262,6 +262,27 @@ impl App {
         desk.data.brief = words.trim().chars().take(20_000).collect();
         self.set_going(desk, wish, quick.unwrap_or_else(|| self.setting(|settings| settings.quick)), made, None)
     }
+    /// One of several things that the user asked for in one sentence: its own model, beside the first.
+    pub fn beside(self: &Arc<Self>, session: &Session, name: &str, brief: &str) -> Answer<String> {
+        let (data, refs, job) = session.desk(|desk| (desk.data.clone(), desk.refs(), desk.work(&session.slot).job.clone()))?;
+        let mut desk = Desk::create(&self.home, name)?;
+        for item in &data.refs { fs::copy(refs.join(&item.file), desk.refs().join(&item.file)).map_err(say(t("error.fileSave")))?; }
+        (desk.data.refs, desk.data.brief, desk.data.target) = (data.refs.clone(), brief.into(), data.target.clone());
+        desk.work("A").job.read = 2;
+        self.set_going(desk, &job.wish, job.quick, job.made.clone(), None)
+    }
+    /// The picture that was asked for.
+    pub fn picture_for(&self, id: &str, file: &str, bytes: &[u8]) -> Answer<()> {
+        let session = self.at(id)?;
+        session.desk(|desk| desk.add_reference(file, bytes))??;
+        session.set(|work| {
+            let job = &mut work.job;
+            job.problem.clear();
+            if job.state == "stopped" { (job.state, job.queued) = ("waiting".into(), now()) }
+        });
+        self.stirred.notify_one();
+        Ok(())
+    }
     fn set_going(self: &Arc<Self>, mut desk: Desk, wish: &str, quick: bool, made: Made, note: Option<&str>) -> Answer<String> {
         let queued = now();
         let work = desk.work("A");

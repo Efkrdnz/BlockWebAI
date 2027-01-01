@@ -127,6 +127,7 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
     session.write_guide().map_err(End::Problem)?;
     session.set(|work| work.job.problem.clear());
     let finished = session.job(|job| job.finished).map_err(End::Problem)?;
+    if !finished { read(session).await? }
     // A change begins from the version that the user was looking at, whatever Blockbench still holds.
     if finished && session.job(|job| job.talk.is_empty()).map_err(End::Problem)? { session.bench().await.map_err(End::Problem)? }
     // What it looked like before a change, for the second look.
@@ -174,6 +175,49 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
             }
         }
     }
+}
+
+/// What did the user really ask for? Several things become several models, and what nobody can know from words is asked for
+/// instead of made up.
+async fn read(session: &Arc<Session>) -> Result<(), End> {
+    let (brief, pictures, read, began) = session.desk(|desk| (desk.data.brief.clone(), desk.data.refs.iter().filter(|item| item.kind == "picture").map(|item| item.name.clone()).collect::<Vec<_>>(), desk.work(&session.slot).job.read, !desk.work(&session.slot).job.talk.is_empty())).map_err(End::Problem)?;
+    if brief.trim().is_empty() || read > 1 || began { return Ok(()) }
+    let mut content: Vec<Value> = pictures.iter().take(2).filter_map(|name| session.picture(name)).map(|part| message_picture(&part)).collect();
+    let blind = if !pictures.is_empty() { "The customer's picture is above. Say in each brief which thing in the picture it is, and where it stands there." } else if read == 1 { "They were asked for a picture and have none: unseen is null, and the briefs keep to what the words say." } else { "There is no picture." };
+    content.push(words(format!(r#"A customer has typed this into a program that makes one Minecraft model at a time (a weapon, tool, block, creature or armour):
+"{brief}"
+{blind}
+
+Answer with nothing but this JSON:
+{{"things": [{{"name": "two or three words, in {language}", "brief": "what to make, in the customer's own language"}}], "unseen": null}}
+
+things: one entry for each separate object that they want. One object, or a set that is worn or held as one: one entry. A plural without a number ("weapons"): three that differ in kind and belong together. Eight at most. A brief repeats everything the customer said that concerns this object (style, detail, colours, names, where it comes from) and invents nothing, except which kind of thing each is when they left that open.
+unseen: what they point at that cannot be known from these words, in their own words and language, such as "this episode", "my character", "the sword in the video". A famous thing that you know well by sight is not unseen. Usually it is null."#, language = lang::name())));
+    let mut talk = Talk::start(&session.app, None, "")?;
+    talk.say(content).await;
+    let answer = match talk.turn(None).await {
+        Turn::Done(answer) => claude::object(&answer).unwrap_or_default(),
+        Turn::Trouble(trouble) if trouble.kind != "busy" => return Err(End::Trouble(trouble)),
+        // Not worth stopping for: then it is one thing, as typed.
+        _ => Value::Null,
+    };
+    if read == 0 && pictures.is_empty() && let Some(unseen) = answer["unseen"].as_str().map(str::trim).filter(|unseen| !unseen.is_empty()) {
+        let _ = session.job(|job| job.read = 1);
+        return Err(End::Problem(format!("@problem.unseen|{}", unseen.chars().take(60).collect::<String>())));
+    }
+    let word = |thing: &Value, name: &str, most: usize| thing[name].as_str().unwrap_or("").trim().chars().take(most).collect::<String>();
+    let things: Vec<(String, String)> = answer["things"].as_array().into_iter().flatten().take(8).map(|thing| (word(thing, "name", 40), word(thing, "brief", 4000))).filter(|(name, brief)| !name.is_empty() && !brief.is_empty()).collect();
+    let _ = session.job(|job| job.read = 2);
+    if things.len() > 1 {
+        let (name, brief) = &things[0];
+        session.desk(|desk| {
+            desk.data.brief = brief.clone();
+            if !desk.work(&session.slot).job.named { desk.data.name = name.clone() }
+        }).map_err(End::Problem)?;
+        for (name, brief) in &things[1..] { session.app.beside(session, name, brief).map_err(End::Problem)?; }
+    }
+    session.set(|_| {});
+    Ok(())
 }
 
 /// The first message of a conversation, or the one with which it goes on after a break.

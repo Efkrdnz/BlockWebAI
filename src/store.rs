@@ -178,6 +178,8 @@ pub struct Job {
     pub lines: BTreeMap<String, Vec<Line>>,
     pub rounds: u32,
     pub wish: String,
+    /// What the user typed has been read: 1 when a picture was asked for, 2 when it is settled.
+    pub read: u8,
     /// The conversation, to go on with it later.
     pub talk: String,
     /// It has been finished once: from now on there are only changes.

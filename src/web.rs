@@ -165,9 +165,15 @@ struct New {
     kind: String,
     #[serde(default)]
     way: String,
+    /// A model that waits for a picture.
+    #[serde(default, rename = "for")]
+    of: String,
 }
 /// One picture or 3D file is one model.
-async fn begin(State(door): State<Door>, _: Known, Query(New { file, wish, quick, kind, way }): Query<New>, body: Bytes) -> Response {
+async fn begin(State(door): State<Door>, _: Known, Query(New { file, wish, quick, kind, way, of }): Query<New>, body: Bytes) -> Response {
+    if !of.is_empty() {
+        return match door.app.picture_for(&of, &file, &body) { Ok(()) => Json(json!({ "id": of })).into_response(), Err(problem) => (StatusCode::BAD_REQUEST, problem).into_response() };
+    }
     let name = file.rsplit(['/', '\\']).next().unwrap_or("").rsplit_once('.').map_or(file.as_str(), |(stem, _)| stem).replace(['-', '_'], " ");
     let name: String = name.trim().chars().take(40).collect();
     let mut letters = name.chars();

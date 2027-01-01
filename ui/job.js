@@ -6,7 +6,7 @@ import { filmed } from './film.js';
 import { fixesOf, Popover, say } from './fix.js';
 import { date, said, t } from './lang.js';
 import { open, View } from './model.js';
-import { line } from './net.js';
+import { line, post } from './net.js';
 import { upright } from './picture.js';
 import { becomes, forgetSaved, pressed, removing, save, saved, wayOf, wishFor } from './sheets.js';
 
@@ -199,6 +199,10 @@ export class JobPage {
 		if (job.state === 'asking') return void this.#asking();
 		this.#making();
 	}
+	#show(job) {
+		const files = h('input', { type: 'file', accept: 'image/*', onchange: () => files.files[0] && quietly(post(`/api/new?${new URLSearchParams({ file: files.files[0].name, for: job.id })}`, files.files[0])) });
+		files.click();
+	}
 	#problem = (job) => (job.problem ? h('p.wish.problem', { role: 'alert' }, said(job.problem)) : null);
 	#wish = (job) => (job.wish ? h('p.wish', t('job.wish', { wish: job.wish })) : null);
 	/** The parts by name, for those that lie behind others, and for the keyboard. */
@@ -250,7 +254,8 @@ export class JobPage {
 				making: () => [press('job.pause', () => ask('pause', job.id)), press('job.stop', () => ask('stop', job.id))],
 				waiting: () => [press('job.startNow', () => ask('startNow', job.id)), press('job.remove', () => this.#remove())],
 				paused: () => [press('job.stop', () => ask('stop', job.id)), press('job.goOn', () => ask('goOn', job.id), '.main')],
-				stopped: () => [press('job.remove', () => this.#remove()), press('job.goOn', () => ask('goOn', job.id), '.main')],
+				// What the words point at is not known here: a picture helps more than anything, and it also goes without.
+				stopped: () => job.problem.startsWith('@problem.unseen') ? [press('job.remove', () => this.#remove()), press('unseen.without', () => ask('goOn', job.id)), press('unseen.picture', () => this.#show(job), '.main')] : [press('job.remove', () => this.#remove()), press('job.goOn', () => ask('goOn', job.id), '.main')],
 			}[job.state]()), ['stopped', 'paused'].includes(job.state) && job.newest ? press('job.takeIt', () => ask('takeIt', job.id), '.bare') : null),
 		]);
 	}

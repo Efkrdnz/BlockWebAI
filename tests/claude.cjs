@@ -96,6 +96,7 @@ async function turn(tools, text, count) {
 	if (!tools) {
 		seen({ look: text, count });
 		if (text.includes('Above are designs for it')) return say({ type: 'result', is_error: false, result: '{"best": "b", "why": "It is broad.", "improve": ["Break the tip."]}' });
+		if (text.includes('has typed this into a program')) return say({ type: 'result', is_error: false, result: JSON.stringify(text.includes('from this episode') ? { things: ['Spear', 'Orb', 'Blade'].map((name) => ({ name, brief: `high detail ${name}` })), unseen: text.includes('have none') ? null : 'this episode' } : { things: [{ name: 'One', brief: 'one' }], unseen: null }) });
 		// The order of a film, and what it thinks of the film.
 		if (text.includes('gets a timelapse') || text.includes('has gone through your order')) return say({ type: 'result', is_error: false, result: `Here it is: ${existsSync(join(place, 'order.json')) ? readFileSync(join(place, 'order.json'), 'utf8') : JSON.stringify({ steps: [{ do: 'build', what: 'body' }], ending: {} })}` });
 		if (text.includes('This is your film')) return say({ type: 'result', is_error: false, result: '{"good": true}' });

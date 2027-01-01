@@ -492,11 +492,26 @@ test('with Codex the same steps and the same second look', { skip: windows || RU
 	const built = asked.filter(({ codex }) => codex.some((arg) => arg.startsWith('mcp_servers.')));
 	assert.ok(built.at(-1).codex.includes('resume'), 'one conversation');
 	assert.match(built[0].guide, /Your tools in Codex/);
-	assert.ok(asked.filter((line) => !built.includes(line)).every(({ pictures, guide }) => pictures.length > 0 && !guide), 'the second look sees pictures and no guide');
+	assert.ok(asked.filter((line) => !built.includes(line) && !line.text.includes('has typed this')).every(({ pictures, guide }) => pictures.length > 0 && !guide), 'the second look sees pictures and no guide');
 	assert.ok(asked.every(({ codex }) => codex.includes("model_reasoning_effort='high'")));
 	install();
 	rmSync(join(bin, 'codex'));
 	await me.call('tryAgain');
+});
+
+test('what cannot be seen is asked for, and several things become several models', { skip: windows || RUN.length > 0 }, async () => {
+	mood({});
+	await me.call('settings', { quick: true });
+	const id = await me.call('describe', 'high detail make weapons from this episode', {});
+	assert.equal((await reaches(id, 'stopped')).problem, '@problem.unseen|this episode');
+	await me.call('goOn', id);
+	assert.equal((await reaches(id, 'done', 60_000)).brief, 'high detail Spear');
+	const { jobs } = await me.until((all) => ['Orb', 'Blade'].every((name) => all.jobs.find((one) => one.brief === `high detail ${name}`)?.state === 'done'), 'the others too', 60_000);
+	assert.equal(jobs.filter(({ brief }) => brief.startsWith('high detail')).length, 3);
+	const other = await me.call('describe', 'a shield from this episode', {});
+	await reaches(other, 'stopped');
+	assert.equal((await me.get(`/api/new?${new URLSearchParams({ file: 'shot.png', for: other })}`, { method: 'POST', body: picture })).status, 200);
+	assert.equal((await reaches(other, 'done', 60_000)).refs[0].name, 'shot.png');
 });
 
 test('Blockbench reaches its own folders only', { skip: windows || RUN.length > 0 }, async () => {

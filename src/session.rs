@@ -529,7 +529,13 @@ impl Session {
         let label = args["label"].as_str().map(str::to_string);
         self.live.lock().unwrap().tool = Some(json!({ "name": name, "label": label, "since": now() }));
         self.changed();
-        let result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
+        let mut result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
+        // It has begun anew and the first try still lies in a tab: what it means is the one in front.
+        if result.as_ref().is_ok_and(|result| result["isError"] == true && result["content"][0]["text"].as_str().is_some_and(|said| said.starts_with("AMBIGUOUS") && said.contains("projects are open"))) && let Ok(facts) = self.act("facts", json!([])).await && let (Some(project), Some(id)) = (facts["name"].as_str(), facts["uuid"].as_str()) {
+            let mut args = args.clone();
+            args["project"] = format!("{}~{}", project.chars().map(|c| if c.is_ascii_alphanumeric() || "_-.".contains(c) { c } else { '_' }).collect::<String>(), id.replace('-', "").chars().take(6).collect::<String>()).into();
+            result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
+        }
         let ok = result.as_ref().is_ok_and(|result| result["isError"] != true);
         self.live.lock().unwrap().tool = None;
         // Notes, ramps and the hand it lies in change nothing that the picture shows.

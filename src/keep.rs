@@ -40,7 +40,10 @@ pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite
     // One made from a file stays as its file made it, so this is done for the game only.
     let filed = crate::kit::recipe(&content).is_some();
     let aside = if filed { Some(session.aside().await) } else { None };
-    if filed { session.part_planes_now().await }
+    if filed {
+        session.part_planes_now().await;
+        let _ = session.tool("bb_target", json!({ "set": "geckolib4.item" })).await;
+    }
     session.open_engine(Some(folder))?;
     let mut args = json!({ "folder": crate::door::outside(folder), "name": name_of(name), "overwrite": overwrite });
     if made.java() && ["item", "block"].contains(&made.kind.as_str()) { args["kind"] = made.kind.clone().into() }

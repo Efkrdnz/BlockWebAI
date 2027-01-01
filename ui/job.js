@@ -58,7 +58,7 @@ export class JobPage {
 		this.comparing = job.compare && job.state === 'done' && job.compare.map((n) => job.versions.find((one) => one.n === n)).every(Boolean);
 		const expert = !!this.expert;
 		show(this.modes, [!!version && !!first && !this.comparing && !expert, this.beside, state.settings.expert && line.device.local, expert], () => [
-			version && first && !this.comparing && !expert ? h('.seg', { role: 'group', 'aria-label': t('job.show') }, [false, true].map((beside) => h('button', { ...pressed(this.beside === beside), onclick: () => ((this.beside = beside), this.#unpick(), this.render(this.job, this.state)) }, t(beside ? 'job.pair' : 'job.model')))) : null,
+			version && first && !this.comparing && !expert ? h('.seg', { role: 'group', 'aria-label': t('job.show') }, [false, true].map((beside) => h('button', { ...pressed(this.beside === beside), onclick: () => ((this.beside = beside), this.#unpick(), this.render(this.job, this.state)) }, t(!beside ? 'job.model' : first.kind === 'design' ? 'job.pairDesign' : 'job.pair')))) : null,
 			(state.settings.expert || expert) && line.device.local ? h('button', { ...pressed(expert), onclick: () => this.#toggleExpert() }, t(expert ? 'expert.close' : 'expert.open')) : null,
 		]);
 		this.expert?.render(job, state);
@@ -78,7 +78,7 @@ export class JobPage {
 		this.shown = null;
 	}
 	#picture(ref, more = '') {
-		const image = h(`img.ref${more}`, { alt: t('job.yourPicture'), draggable: false });
+		const image = h(`img.ref${more}`, { alt: t(ref.kind === 'design' ? 'job.design' : 'job.yourPicture'), draggable: false });
 		pictureOf(ref).then(upright).then((url) => (image.src = url), () => {});
 		return image;
 	}
@@ -117,7 +117,7 @@ export class JobPage {
 				const together = (one) => ({ onturn: (yaw, pitch) => { for (const view of this.views) if (view !== this.views[one]) Object.assign(view, { yaw, pitch }); } });
 				this.scene.replaceChildren(h('.pair', h('figure', h('figcaption', t('job.before')), this.#view(before, together(0))), h('figure', h('figcaption', t('job.after')), this.#view(after, together(1)))));
 			} else if (!version) this.scene.replaceChildren(first ? this.#picture(first, '.alone') : h('p.dim-text.alone', job.brief || job.name));
-			else if (this.beside && first) this.scene.replaceChildren(h('.pair', h('figure', h('figcaption', t('job.yourPicture')), this.#picture(first)), h('figure', h('figcaption', t('job.theModel')), this.#view(version))));
+			else if (this.beside && first) this.scene.replaceChildren(h('.pair', h('figure', h('figcaption', t(first.kind === 'design' ? 'job.design' : 'job.yourPicture')), this.#picture(first)), h('figure', h('figcaption', t('job.theModel')), this.#view(version))));
 			else this.scene.replaceChildren(this.#view(version, { onturn: () => { this.touched = true; if (this.pop) this.#unpick(); }, onpick: (part, at) => this.#pick(part, at) }));
 		} else if (version && !this.comparing && this.views[0].wanted !== version.url) {
 			this.#unpick();

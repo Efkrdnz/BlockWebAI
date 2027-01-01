@@ -267,15 +267,15 @@ async fn judge(session: &Arc<Session>, handed_in: &Submission, before: &[Value])
 /// The second pair of eyes: a fresh conversation that has never seen how the model came about, only what came of it.
 async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) -> Result<Vec<Found>, End> {
     let stage = handed_in.stage.as_str();
-    let (refs, wish, brief, parts, changes, past, made) = session.desk(|desk| {
+    let (refs, drawn, wish, brief, parts, changes, past, made) = session.desk(|desk| {
         let work = desk.work(&session.slot).clone();
         let past: Vec<String> = work.job.lines.get(if stage == "animation" { "check" } else { &work.stage }).into_iter().flatten().filter(|line| !line.saw.is_empty()).map(|line| line.saw.clone()).collect();
-        (desk.data.refs.iter().filter(|item| item.kind == "picture").map(|item| item.name.clone()).collect::<Vec<_>>(), work.job.wish, desk.data.brief.clone(), work.job.parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>(), work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>(), past, work.job.made)
+        (desk.data.refs.iter().filter(|item| item.kind != "model").map(|item| item.name.clone()).collect::<Vec<_>>(), desk.data.refs.iter().all(|item| item.kind == "design"), work.job.wish, desk.data.brief.clone(), work.job.parts.iter().map(|part| part.name.clone()).collect::<Vec<_>>(), work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>(), past, work.job.made)
     }).map_err(End::Problem)?;
     let mut content = vec![];
     for name in refs.iter().take(2) {
         let Some(part) = session.picture(name) else { continue };
-        content.push(words("THE PICTURE that the model is made from:"));
+        content.push(words(if drawn { "THE DESIGN that the model is made from, a flat sketch by the modeller. Outline, proportions and main colours are binding; the model should be richer than it in depth, detail and material, and that is no fault:" } else { "THE PICTURE that the model is made from:" }));
         content.push(message_picture(&part));
     }
     if stage == "change" {
@@ -341,6 +341,23 @@ Answer with nothing but this JSON:
         Turn::Trouble(trouble) if trouble.kind != "busy" => Err(End::Trouble(trouble)),
         _ => Ok(vec![]),
     }
+}
+/// Which of several ideas somebody would pick who sees them for the first time, and what would make it better.
+pub async fn choose(session: &Session, sheet: &[u8], names: &[String]) -> Option<String> {
+    let (brief, name) = session.desk(|desk| (desk.data.brief.clone(), desk.data.name.clone())).ok()?;
+    let mut talk = Talk::start(&session.app, None, "").ok()?;
+    talk.say(vec![picture(sheet), words(format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{}".
+Above are designs for it, from left to right: {}. Each in colour, as a black outline, and as it would look in an inventory slot (small, and enlarged). They are flat sketches: judge the design, not the drawing.
+
+Pick the one that is plainly what the customer asked for, is known at a glance in the slot, and has one clear idea that is not the first thing everybody would think of. Against it count: an outline like a hundred others, ornament without reason, everything mirrored and evenly spaced, all parts the same size, thin sticks with a blob at the end, more than three main colours, no quiet place for the eye.
+Then say how to make that one clearly better: proportions, large against small forms, one focal point, a broken or uneven place, direction, colour and contrast.
+
+Answer with nothing but this JSON:
+{{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., four at most"]}}"#, if brief.trim().is_empty() { &name } else { &brief }, names.join(", ")))]).await;
+    let Turn::Done(answer) = talk.turn(None).await else { return None };
+    let answer = claude::object(&answer)?;
+    let improve: Vec<String> = answer["improve"].as_array()?.iter().filter_map(Value::as_str).take(5).map(|line| format!("- {line}")).collect();
+    Some(format!("A second pair of eyes, which sees them for the first time, would take {}: {}\nWhat would make it better:\n{}", answer["best"].as_str()?, answer["why"].as_str().unwrap_or(""), improve.join("\n")))
 }
 /// Six moments of how it moves. Not evenly spread: a texture that repeats each second would look frozen.
 async fn film(session: &Session) -> Vec<Value> {

@@ -62,7 +62,7 @@ setInterval(() => {
 const photos = new Map();
 /** The user's picture. Of a 3D file, a picture we take of it. */
 export function pictureOf(ref) {
-	if (ref.kind === 'picture') return Promise.resolve(ref.url);
+	if (ref.kind !== 'model') return Promise.resolve(ref.url);
 	if (!photos.has(ref.url)) photos.set(ref.url, photo(ref.url, 400));
 	return photos.get(ref.url);
 }

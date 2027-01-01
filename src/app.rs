@@ -284,8 +284,10 @@ impl App {
     fn again(self: &Arc<Self>, session: &Session, other: &Value) -> Answer<String> {
         let (data, refs, job) = session.desk(|desk| (desk.data.clone(), desk.refs(), desk.work(&session.slot).job.clone()))?;
         let mut desk = Desk::create(&self.home, &lang::with(if other.is_object() { "again.other" } else { "again.name" }, "name", if job.name.is_empty() { &data.name } else { &job.name }))?;
-        for item in &data.refs { fs::copy(refs.join(&item.file), desk.refs().join(&item.file)).map_err(say(t("error.fileSave")))?; }
-        (desk.data.refs, desk.data.brief) = (data.refs.clone(), data.brief.clone());
+        // A second try gets a design of its own.
+        let theirs: Vec<_> = data.refs.iter().filter(|item| item.kind != "design").cloned().collect();
+        for item in &theirs { fs::copy(refs.join(&item.file), desk.refs().join(&item.file)).map_err(say(t("error.fileSave")))?; }
+        (desk.data.refs, desk.data.brief) = (theirs, data.brief.clone());
         let made = if other.is_object() { self.made((other["kind"].as_str().unwrap_or(""), other["way"].as_str().unwrap_or(""))) } else {
             desk.data.target = data.target.clone();
             if job.made.way.is_empty() { self.made(("", "")) } else { job.made.clone() }

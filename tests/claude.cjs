@@ -57,6 +57,11 @@ async function build(tools, stage) {
 		[, picture] = /file for bb_reference: (.*)/.exec((await tools.call('desk_references')).text) ?? [];
 		await tools.call('desk_plan', { name: 'Test blade', kind: 'item', parts: PARTS.map(({ name }) => ({ name })), request: 'A broad blade that widens upwards. '.repeat(8) });
 		await tools.call('desk_progress', { part: 'Blade' });
+		if (!picture && (await tools.call('bb_project', { action: 'new', name: 'blade', target: 'geckolib4.item' })).text.includes('desk_design')) {
+			const code = `const one = (name, wide) => ({ name, shapes: [{ part: 'Grip', points: [[-1, 0], [1, 0], [1, 12], [-1, 12]], color: '#4a2c1e' }, { part: 'Blade', points: mirrored([[wide, 12], [wide, 30], [0, 44]]), color: '#8fc4e8' }, { part: 'Crack', points: sweep([[0, 14], [1, 26], [0, 38]], [1.5, 0.2]), color: '#e8fbff' }] }); return { options: [one('a', 2), one('b', 4), one('c', 6)] };`;
+			await tools.call('desk_design', { code });
+			picture = /File for bb_reference: (.*)/.exec((await tools.call('desk_design', { code, take: 'b' })).text)[1];
+		}
 	}
 	// Plain, but what a real Blockbench accepts, for trying the page by hand.
 	const n = Date.now() % 7;
@@ -90,6 +95,7 @@ async function turn(tools, text, count) {
 	}
 	if (!tools) {
 		seen({ look: text, count });
+		if (text.includes('Above are designs for it')) return say({ type: 'result', is_error: false, result: '{"best": "b", "why": "It is broad.", "improve": ["Break the tip."]}' });
 		// The order of a film, and what it thinks of the film.
 		if (text.includes('gets a timelapse') || text.includes('has gone through your order')) return say({ type: 'result', is_error: false, result: `Here it is: ${existsSync(join(place, 'order.json')) ? readFileSync(join(place, 'order.json'), 'utf8') : JSON.stringify({ steps: [{ do: 'build', what: 'body' }], ending: {} })}` });
 		if (text.includes('This is your film')) return say({ type: 'result', is_error: false, result: '{"good": true}' });

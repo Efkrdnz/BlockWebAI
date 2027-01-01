@@ -165,6 +165,21 @@ function cover(name, bone, outline, depth, { strip = 3, slack = 0.12, z = 0, fil
 	print(`${name}: ${out.length} cubes, ${Math.round(100 - 100 * open.length / (all || 1))}% of the outline closed`);
 	return out;
 }
+// Outlines for desk_design, and for cover() afterwards.
+/** A band along points that changes its width: sweep([[0, 0], [4, 20], [0, 40]], [6, 3, 0.2]) is a curved fang. */
+const sweep = (points, widths, parts = 5) => {
+	const along = smooth(points.map(([x, y]) => [x, y, 0]), parts), list = [widths].flat(), last = along.length - 1;
+	const sides = along.map(([x, y], i) => {
+		const [a, b] = [along[Math.max(0, i - 1)], along[Math.min(last, i + 1)]], k = (i / last) * (list.length - 1), n = Math.min(Math.floor(k), list.length - 2);
+		const half = (list.length < 2 ? list[0] : list[n] + (list[n + 1] - list[n]) * (k - n)) / 2, long = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+		const side = [(-(b[1] - a[1]) / long) * half, ((b[0] - a[0]) / long) * half];
+		return [[near(x + side[0]), near(y + side[1])], [near(x - side[0]), near(y - side[1])]];
+	});
+	return [...sides.map((side) => side[0]), ...sides.map((side) => side[1]).reverse()];
+};
+/** The right half from bottom to top becomes the whole. */
+const mirrored = (half) => [...half, ...half.filter(([x]) => x > 0.001).map(([x, y, ...more]) => [-x, y, ...more]).reverse()];
+const disc = ([x, y], radius, count = 24) => Array.from({ length: count }, (_, i) => [near(x + Math.cos((i / count) * 2 * Math.PI) * radius), near(y + Math.sin((i / count) * 2 * Math.PI) * radius)]);
 /** Steps for bb_paint in the same coordinates, on over all cubes of a bone, both sides and the edges. */
 const line = (on, points, color, width = 0.5, more = {}) => ({ op: 'line', on, points, color, width, side: 'front', both: true, walls: true, space: 'model', ...more });
 const patch = (on, points, color, more = {}) => ({ op: 'area', on, points, color, side: 'front', both: true, walls: true, space: 'model', ...more });

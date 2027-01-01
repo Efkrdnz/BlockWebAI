@@ -72,7 +72,7 @@ class FakeBlockbench {
 		});
 	}
 	facts() {
-		return this.cubes ? { uuid: 'u', name: 'model', rev: this.cubes, cubes: this.cubes, textures: 0, animations: 0 } : null;
+		return this.cubes ? { uuid: 'u', name: 'model', rev: this.cubes, cubes: this.cubes, textures: this.textures ?? 0, animations: 0 } : null;
 	}
 	#act({ act, args }) {
 		this.acts.push([act, args]);
@@ -84,6 +84,7 @@ class FakeBlockbench {
 	}
 	#call(call) {
 		this.calls.push(call);
+		if (call.name === 'bb_texture') this.textures = 1;
 		if (['bb_build', 'bb_paint', 'bb_animate'].includes(call.name)) {
 			this.cubes++;
 			this.socket.send(JSON.stringify({ event: 'change', data: { rev: this.cubes, actor: 'ai', label: `AI: ${call.args.label}` } }));
@@ -485,12 +486,13 @@ test('with Codex the same steps and the same second look', { skip: windows || RU
 	mood({ picky: true });
 	await me.call('tryAgain');
 	const done = await reaches(id, 'done', 60_000);
+	assert.match(done.refs[0].url, /design/, 'without a picture it has drawn one');
 	assert.ok(done.lines?.shape?.length, 'the second look has sent the shape back');
 	const asked = seen().slice(from).filter((line) => line.codex);
 	const built = asked.filter(({ codex }) => codex.some((arg) => arg.startsWith('mcp_servers.')));
 	assert.ok(built.at(-1).codex.includes('resume'), 'one conversation');
 	assert.match(built[0].guide, /Your tools in Codex/);
-	assert.ok(asked.filter((line) => !built.includes(line)).every(({ pictures, guide }) => pictures.length > 1 && !guide), 'the second look sees pictures and no guide');
+	assert.ok(asked.filter((line) => !built.includes(line)).every(({ pictures, guide }) => pictures.length > 0 && !guide), 'the second look sees pictures and no guide');
 	assert.ok(asked.every(({ codex }) => codex.includes("model_reasoning_effort='high'")));
 	install();
 	rmSync(join(bin, 'codex'));

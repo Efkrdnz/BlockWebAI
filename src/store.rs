@@ -303,6 +303,16 @@ impl Desk {
     pub fn work(&mut self, slot: &str) -> &mut Work {
         self.data.sessions.iter_mut().find(|work| work.slot == slot).expect("an open session has its work on the desk")
     }
+    /// What the AI has drawn itself. There is one at a time.
+    pub fn set_design(&mut self, name: &str, png: &[u8]) -> Answer<Reference> {
+        self.data.refs.retain(|item| item.kind != "design");
+        self.add_reference("design.png", png)?;
+        let mine = self.data.refs.last_mut().unwrap();
+        (mine.kind, mine.name) = ("design".into(), format!("{name}.png"));
+        let mine = mine.clone();
+        self.save()?;
+        Ok(mine)
+    }
     pub fn add_reference(&mut self, name: &str, bytes: &[u8]) -> Answer<Reference> {
         let name = name.rsplit(['/', '\\']).next().unwrap_or(name);
         let (stem, extension) = name.rsplit_once('.').unwrap_or((name, ""));

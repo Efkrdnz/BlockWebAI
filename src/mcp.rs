@@ -38,6 +38,15 @@ static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
             } },
         }),
         json!({
+            "name": "desk_design", "title": "Design it", "annotations": writes("Design it"),
+            "description": "Only when there is no picture: you are the designer first. code is the body of a function that returns { options: [{ name, shapes: [{ part, points: [[x, y], ..], color: '#rrggbb' }, ..] }, ..] }. Shapes are filled outlines, the later ones on top; cut: true makes a hole. Points are model pixels seen from the front: y goes up, and as everywhere in Blockbench +x is on the left of the picture. First call: three to five options with outlines that differ. You get them drawn in colour, as black outlines and at the size of an inventory slot, with the judgement of a second pair of eyes. Later calls: only the best one, redrawn richer, as often as you like; with take it becomes the picture that the model is made from.\nReady: smooth(points, parts) for curves, sweep(points, [width, .., width]) for a fang, horn, crack or handle along a curve, mirrored(half) for what is the same on both sides, disc([x, y], radius), shrink(outline, d) for a rim, mix(a, b, k).",
+            "inputSchema": { "type": "object", "required": ["code"], "additionalProperties": false, "properties": {
+                "code": { "type": "string" },
+                "take": { "type": "string", "description": "The name of the option that becomes the picture" },
+                "library": { "type": "string", "description": "As in desk_script: put the outlines here, cover() and desk_paint use the same ones later" },
+            } },
+        }),
+        json!({
             "name": "desk_progress", "title": "What you are at", "annotations": writes("What you are at"),
             "description": "Tells the user in a few words what you are doing now. When you begin a main part, give its name exactly as in desk_plan: the one before counts as built.",
             "inputSchema": { "type": "object", "additionalProperties": false, "properties": { "part": { "type": "string" }, "line": { "type": "string", "description": "In the user's language, everyday words: Drawing the gold lines on the axe head" } } },

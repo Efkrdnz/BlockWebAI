@@ -1,5 +1,5 @@
 //! One model on its way: the Blockbench it is built in, the AI that builds it, and what has come of it so far.
-use crate::{ai::{self, Size, Terminal}, app::App, claude::words, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, Job, KINDS, LogLine, Note, STAGES, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
+use crate::{ai::{self, Size, Terminal}, app::App, claude::words, design, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, Job, KINDS, LogLine, Note, STAGES, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::Duration};
@@ -85,6 +85,8 @@ pub struct Session {
     submitted: Mutex<Option<Submission>>,
     /// The model has been laid beside the picture since it last changed.
     matched: AtomicBool,
+    /// How often a second pair of eyes has looked at ideas.
+    sketched: AtomicU32,
     /// What the AI has defined for its scripts, see script.rs.
     library: Mutex<String>,
     refused: AtomicU32,
@@ -136,7 +138,7 @@ impl Session {
             app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
             host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
-            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
@@ -507,6 +509,7 @@ impl Session {
             "desk_plan" => return self.plan(&args).unwrap_or_else(|problem| text(problem, true)),
             "desk_progress" => return self.progress(&args),
             "desk_script" => return Box::pin(self.script(&args)).await,
+            "desk_design" => return self.design(&args).await.unwrap_or_else(|problem| text(problem, true)),
             "desk_paint" => {}
             "desk_submit" => return self.submit(&args).await.unwrap_or_else(|problem| text(problem, true)),
             _ => {}
@@ -518,6 +521,7 @@ impl Session {
                 return text(format!("{name} belongs to the {wanted} stage. The work is in the {stage} stage: finish it, look at it, hand it in with desk_submit and end your turn."), true);
             }
         }
+        if writes && name.starts_with("bb_") && self.undesigned() { return text("There is no picture of this, so it is designed first: desk_design with three ideas that differ, then take one. The model is made from that drawing.", true) }
         // Right after the start, or when the page was loaded again: the new one is asked for a new Blockbench.
         let _ = timeout(Duration::from_secs(60), self.ready()).await;
         if name == "desk_paint" { return self.paint(&args).await }
@@ -581,7 +585,7 @@ impl Session {
             let found: Vec<String> = job.lines.get(&work.stage).into_iter().flatten().map(|line| format!("{} {}", line.saw, line.does)).collect();
             if !found.is_empty() && !job.finished { parts.push(format!("# What the second look found in this stage so far\n{}", list(found))) }
             if !work.notes.is_empty() { parts.push(format!("# What the user has said on the way\n{}", list(work.notes.iter().map(|note| note.text.clone()).collect()))) }
-            parts.push(format!("# Pictures and 3D files\n{}", if data.refs.is_empty() { "none".into() } else { format!("{}\nLook at them with desk_references before anything else.", list(data.refs.iter().map(|item| format!("{} ({})", item.name, if item.kind == "model" { "3D file" } else { "picture" })).collect())) }));
+            parts.push(format!("# Pictures and 3D files\n{}", if data.refs.is_empty() { "none".into() } else { format!("{}\nLook at them with desk_references before anything else.", list(data.refs.iter().map(|item| format!("{} ({})", item.name, match item.kind.as_str() { "model" => "3D file", "design" => "your own design, which the model is made from", _ => "picture" })).collect())) }));
             parts.push(format!("Texts that the user reads (names of parts, lines for desk_progress, summaries) are in {}, short and in everyday words.", lang::name()));
             text(parts.join("\n\n"), false)
         })
@@ -593,7 +597,7 @@ impl Session {
         if refs.is_empty() { return Ok(text(if none { "There is no picture." } else { "None has that name. Call it without ref to see all." }, false)) }
         let mut content = vec![];
         for item in refs {
-            let picture = item.kind == "picture";
+            let picture = item.kind != "model";
             let mut lines = vec![format!("## {}", item.name), format!("file for {}: {}", if picture { "bb_reference" } else { "bb_mesh" }, crate::door::outside(&folder.join(&item.file)))];
             for mark in item.marks.iter().filter(|mark| !mark.note.is_empty()) { lines.push(format!("mark {}: {}", mark.n, mark.note)) }
             content.push(words(lines.join("\n")));
@@ -671,6 +675,51 @@ impl Session {
         }
         json!({ "content": content })
     }
+    /// Nothing to go by yet but words, and nothing built.
+    fn undesigned(&self) -> bool {
+        self.running.load(SeqCst) && self.desk(|desk| {
+            let work = desk.work(&self.slot);
+            work.stage == "shape" && !work.job.finished && desk.data.refs.is_empty()
+        }).unwrap_or(false)
+    }
+    /// Ideas side by side, judged by somebody who sees them for the first time. Then one of them becomes the picture.
+    async fn design(self: &Arc<Self>, args: &Value) -> Answer {
+        if let Some(library) = args["library"].as_str() { *self.library.lock().unwrap() = library.into() }
+        let (library, code) = (self.library.lock().unwrap().clone(), args["code"].as_str().unwrap_or("").to_string());
+        self.live.lock().unwrap().tool = Some(json!({ "name": "desk_design", "label": null, "since": now() }));
+        self.changed();
+        let result = async {
+            let (say, heard) = tokio::sync::oneshot::channel();
+            let _ = std::thread::Builder::new().stack_size(32 << 20).spawn(move || say.send(crate::script::run(&library, &code)));
+            let Ok(Ok(result)) = timeout(Duration::from_secs(30), heard).await else { return Err("The script took longer than 30 seconds.".into()) };
+            let (value, printed) = result?;
+            let designs = design::read(&value.unwrap_or_default())?;
+            let mut content = vec![];
+            if !printed.is_empty() { content.push(words(printed)) }
+            if let Some(take) = args["take"].as_str() {
+                let one = designs.iter().find(|design| design.name == take).ok_or_else(|| format!("None of them is called {take}. There are: {}.", designs.iter().map(|design| design.name.as_str()).collect::<Vec<_>>().join(", ")))?;
+                let (picture, scale) = one.picture();
+                let item = self.desk(|desk| desk.set_design(&one.name, &design::png(picture)).map(|item| (desk.refs().join(&item.file), item)))??;
+                self.save_desk();
+                let [left, bottom, right, top] = one.bounds();
+                content.push(words(format!("This drawing is your picture from now on. The user sees it, the second pair of eyes will lay the model beside it: its outline, proportions and colours are binding, depth and fine detail go beyond it.\nFile for bb_reference: {}\nIt is {:.1} wide and {:.1} high, {scale:.1} picture pixels to a model pixel; x {left:.1} to {right:.1}, y {bottom:.1} to {top:.1}. Your outlines are model pixels already: keep them in the library and build from them with cover, claw and between.", crate::door::outside(&item.0), right - left, top - bottom)));
+                content.push(shown(&item.0, 1400));
+                return Ok(json!({ "content": content }));
+            }
+            if designs.len() < 3 { return Err("Three ideas at least, that differ in their outline and not only in ornament. To keep one of them: take, with its name.".into()) }
+            let sheet = design::png(design::sheet(&designs));
+            let names: Vec<String> = designs.iter().map(|design| design.name.clone()).collect();
+            content.push(json!({ "type": "image", "data": to_base64(&sheet), "mimeType": "image/png" }));
+            let quick = self.job(|job| job.quick)?;
+            let judged = if !quick && self.sketched.fetch_add(1, SeqCst) < 2 { crate::run::choose(self, &sheet, &names).await } else { None };
+            content.push(words(format!("From left to right: {}. Each in colour, as a black outline, and at the size of an inventory slot.\n\n{}", names.join(", "), judged.unwrap_or_else(|| "Look long. Which one is known at the size of a slot? Which one would a player remember?".into()))));
+            content.push(words("Now draw the best one again, better: take the advice, sharpen the one idea that makes it special, add the second layer of form (bevels, channels, rivets, wraps, broken places) as shapes of their own, set the colours. Look at it, and when it is as good as you can make it, send it with take."));
+            Ok(json!({ "content": content }))
+        }.await;
+        self.live.lock().unwrap().tool = None;
+        self.changed();
+        result
+    }
     /// One painter for a whole surface: the script says what colour each place on the model has.
     async fn paint(self: &Arc<Self>, args: &Value) -> Value {
         if let Some(library) = args["library"].as_str() { *self.library.lock().unwrap() = library.into() }
@@ -711,10 +760,12 @@ impl Session {
         let facts = self.act("facts", json!([])).await.map_err(|_| "Blockbench is not open. End your turn.")?;
         if number(&facts, "cubes") == 0 { return Err("There is no model in Blockbench yet.".into()) }
         // Whoever has a picture looks at both side by side first. Twice is enough: a thing seen at an angle may not fit it.
-        let picture = self.desk(|desk| desk.data.refs.iter().any(|item| item.kind == "picture"))?;
+        let picture = self.desk(|desk| desk.data.refs.iter().any(|item| item.kind != "model"))?;
         if picture && stage == "shape" && !self.matched.load(SeqCst) && self.refused.fetch_add(1, SeqCst) < 2 {
             return Err("Not yet: the model has changed since you last laid it beside the picture. Call bb_match (bb_reference first if you have not), look at both, and repair every difference that a person would notice, large ones first: width, length, direction of each part, missing hooks and points. Look also at how the outline is made: no steps where the picture is smooth, nothing loose. Then hand it in.".into());
         }
+        if stage == "texture" && number(&facts, "textures") == 0 { return Err("Nothing is painted yet: bb_uv pack, bb_texture create, then desk_paint.".into()) }
+        if stage == "shape" || stage == "change" { self.part_planes().await }
         let parts = parts_in(&args["parts"]);
         self.refused.store(0, SeqCst);
         self.set(|work| {
@@ -732,6 +783,16 @@ impl Session {
             return Ok(text(format!("The {stage} is kept as a version. Ask the user what they think, or go on."), false));
         }
         Ok(text(format!("The {stage} is handed in. Change nothing more and end your turn now with one short sentence. The answer comes as the next message."), false))
+    }
+    /// Cubes that share a plane flicker in the game. A hair's breadth between them is enough, and nobody has to think of it.
+    async fn part_planes(&self) {
+        for _ in 0..2 {
+            let Ok(found) = self.act("flicker", json!([])).await else { return };
+            let change: Vec<Value> = found["lift"].as_array().into_iter().flatten().take(400).map(|one| json!({ "ref": one["cube"], "inflate": one["inflate"] })).collect();
+            if change.is_empty() || self.job(|job| job.made.java()).unwrap_or(true) { return }
+            self.log("parted", format!("{} pairs of cubes shared a plane", number(&found, "pairs")));
+            if !self.tool("bb_edit", json!({ "label": "No two faces in one plane", "change": change })).await.is_ok_and(|result| result["isError"] != true) { return }
+        }
     }
     pub fn take_submission(&self) -> Option<Submission> {
         self.submitted.lock().unwrap().take()
@@ -884,6 +945,21 @@ You turn a picture or a few words into a finished Minecraft model, alone. The us
 else meanwhile: nobody answers questions, nobody approves on the way. Everything goes through the tools of the
 "blockbench" server. No file edits, no shell, no web.
 
+You are a proud pixel artist whose models are bought because nobody can tell how they were made. You work with your
+eyes: build or paint a piece, look at it, say to yourself what is weakest, repair that, look again. Your first version is
+never the one you hand in.
+
+0. **Design, when there is no picture.** You are the designer then, and this decides more than anything after it. Settle
+   the idea in one sentence: what it is, where it comes from, the one thing about it that a player would tell a friend.
+   Then draw with desk_design, in model pixels (a sword 45 to 60 high, a great sword, staff or axe 60 to 80, a dagger 25 to 35):
+   - three to five outlines that really differ: another rhythm, another balance, another way to hold the same idea
+   - large, middle and small forms, one focal point, one quiet area; something uneven that has a reason (a broken edge, a
+     hook on one side only, a cord that hangs); points and curves that lead somewhere
+   - at most three main colours, one of them rare and bright; two or three materials that one can name
+   - not the first thing everybody draws: no plain cross guard with a ball below it, no gem for its own sake
+   Redraw the best one richer, with its second layer of form as shapes of their own, and take it. From then on it is your
+   picture. "High detail", "detailed", "epic" and the like mean 250 to 400 cubes and every surface worked out.
+   Names a thing or a scene you do not know for certain? Say so in the design's idea and keep to what the words say.
 1. **Look.** desk_task, then desk_references. Look long. Then desk_plan: the main parts, and the full request that a
    demanding customer would have written for this picture. This request decides the quality, so spend thought on it:
    - each main part: its outline, its proportion to the whole, which way it bends, where it is widest, how deep it is
@@ -918,7 +994,17 @@ else meanwhile: nobody answers questions, nobody approves on the way. Everything
    Bones: one for every main part, with plain names, because the user points at them later.
    After every big step bb_match (picture and model side by side) and bb_look from the side and at an angle. Repair the
    largest difference first. Then desk_submit shape, with the parts and their bones.
-3. **Texture.** Paint what the picture shows. A surface that is one thing (a blade, a head) carries ONE drawing that runs on
+3. **Texture.** Paint what the picture shows, as one painter over the whole thing and not cube by cube. desk_paint is the
+   tool for it: your function is asked for every pixel and knows where it lies on the model, so light, grain, cracks and
+   edges run on over all borders by themselves. Work in layers and look after each:
+   - each material a ramp of 6 to 8 colours from a cool, dark shadow to a warm, light edge (hue moves with the light, never
+     one colour made darker), and light from the upper left that follows the form: dark in nooks and below, bright at edges
+   - then what the material does: hammered facets, wood fibres along the grain, chipped edges, crystal planes, scales that
+     grow smaller towards the tip. It follows the form and has a reason where it is. Noise over everything is no material
+   - then the few things that tell a story: one crack that glows, wear where a hand or a blade rubs, a rim of light
+   - the focal point has the strongest contrast; large quiet areas stay quiet
+   Name the parts in calls of their own when their materials differ, with close to see them from near.
+   A surface that is one thing (a blade, a head) carries ONE drawing that runs on
    over all its cubes: veins, scales, cracks and light do not stop at the border of a cube, and no cube has a frame or a
    gradient of its own. A rich picture wants 2 texture pixels to one model pixel (set it before you paint). Light comes
    from one side. On GeckoLib models set bb_uv {"part": "*", "box_uv": false} before bb_uv pack, or thin turned cubes get

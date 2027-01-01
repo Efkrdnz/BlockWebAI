@@ -43,6 +43,73 @@ function solids(root) {
 	};
 }
 
+/** What two flat outlines have in common, both going round the same way. */
+function common(a, b) {
+	let out = a;
+	for (let i = 0; i < b.length && out.length; i++) {
+		const [p, q] = [b[i], b[(i + 1) % b.length]], side = ([x, y]) => (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0]), from = out;
+		out = [];
+		from.forEach((now, j) => {
+			const next = from[(j + 1) % from.length], [s, t] = [side(now), side(next)];
+			if (s >= 0) out.push(now);
+			if (s * t < 0) out.push([now[0] + ((next[0] - now[0]) * s) / (s - t), now[1] + ((next[1] - now[1]) * s) / (s - t)]);
+		});
+	}
+	return out;
+}
+const area = (outline) => outline.reduce((sum, [x, y], i) => sum + x * outline[(i + 1) % outline.length][1] - outline[(i + 1) % outline.length][0] * y, 0) / 2;
+
+/**
+ * Faces of two cubes that lie in one plane, look the same way and cover each other: in the game they flicker. With how much
+ * each cube would have to be inflated so that none does.
+ */
+export function flicker() {
+	const root = Project.model_3d;
+	root.updateMatrixWorld(true);
+	const within = solids(root), inverse = root.matrixWorld.clone().invert(), planes = new Map(), pairs = new Map();
+	for (const cube of Cube.all) {
+		if (cube.visibility === false || cube.export === false) continue;
+		const matrix = inverse.clone().multiply(cube.mesh.matrixWorld), place = cube.mesh.geometry.attributes.position;
+		FACES.forEach((side, i) => {
+			if (cube.faces[side]?.texture === null) return;
+			const p = [0, 1, 3, 2].map((j) => new THREE.Vector3().fromBufferAttribute(place, i * 4 + j).applyMatrix4(matrix));
+			const normal = p[3].clone().sub(p[0]).cross(p[1].clone().sub(p[0]));
+			if (normal.lengthSq() < 1e-6) return;
+			normal.normalize();
+			const far = normal.dot(p[0]), face = { cube, p, normal, far }, key = [normal.x, normal.y, normal.z].map((v) => Math.round(v * 50));
+			if (!planes.has(`${key}`)) planes.set(`${key}`, []);
+			planes.get(`${key}`).push(face);
+		});
+	}
+	for (const faces of planes.values()) {
+		faces.sort((a, b) => a.far - b.far);
+		faces.forEach((a, i) => {
+			const x = a.p[1].clone().sub(a.p[0]).normalize(), y = a.normal.clone().cross(x), flat = ({ p }) => { const out = p.map((q) => [q.dot(x), q.dot(y)]); return area(out) < 0 ? out.reverse() : out; };
+			for (let j = i + 1; j < faces.length && faces[j].far - a.far < 0.5; j++) {
+				const b = faces[j];
+				// Turned a little against each other they may still be far apart at their ends.
+				if (b.cube === a.cube || a.normal.dot(b.normal) < 0.99999 || Math.abs(a.normal.dot(b.p[0]) - a.far) > 0.008) continue;
+				const both = common(flat(a), flat(b));
+				if (both.length < 3 || area(both) < 0.5) continue;
+				const [u, v] = both.reduce(([su, sv], [pu, pv]) => [su + pu / both.length, sv + pv / both.length], [0, 0]);
+				const at = x.clone().multiplyScalar(u).addScaledVector(y, v).addScaledVector(a.normal, a.far + 0.03);
+				if (within(at.x, at.y, at.z, null)) continue;
+				const key = [a.cube.uuid, b.cube.uuid].sort().join();
+				pairs.set(key, [a.cube, b.cube]);
+			}
+		});
+	}
+	const near = new Map(), lift = new Map();
+	for (const [a, b] of pairs.values()) for (const [one, other] of [[a, b], [b, a]]) near.set(one, [...(near.get(one) ?? []), other]);
+	for (const cube of near.keys()) {
+		const taken = new Set(near.get(cube).map((other) => lift.get(other)));
+		let n = 0;
+		while (taken.has(n)) n++;
+		lift.set(cube, n);
+	}
+	return { pairs: pairs.size, names: [...pairs.values()].slice(0, 6).map(([a, b]) => `${a.name} and ${b.name}`), lift: [...lift].filter(([, n]) => n).map(([cube, n]) => ({ cube: handle(cube), inflate: Math.round(((cube.inflate || 0) + n * 0.015) * 1000) / 1000 })) };
+}
+
 /** Every visible pixel's place on the model, face by face: a corner, the way to the next column and row, and how deep it lies in a nook. */
 export function texels({ parts = [], now = false }) {
 	const root = Project.model_3d;

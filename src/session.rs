@@ -660,7 +660,10 @@ impl Session {
             let job = &mut desk.work(&self.slot).job;
             if !named && self.slot != "A" { job.name = name.clone() }
             (job.parts, job.plan) = (parts, plan);
-            if job.made.kind.is_empty() && let Some(kind) = args["kind"].as_str().filter(|kind| KINDS.contains(kind)) { job.made.kind = kind.into() }
+            if job.made.kind.is_empty() && let Some(kind) = args["kind"].as_str().filter(|kind| KINDS.contains(kind)) {
+                job.made.kind = kind.into();
+                job.made.settle();
+            }
         })?;
         self.save_desk();
         self.changed();

@@ -13,7 +13,7 @@ pub fn mod_root(folder: &Path) -> Option<PathBuf> {
     })
 }
 
-fn name_of(name: &str) -> String {
+pub fn name_of(name: &str) -> String {
     let name: String = crate::store::slug(name).replace('-', "_");
     if name.starts_with(|c: char| c.is_ascii_digit()) { format!("m_{name}") } else { name }
 }
@@ -21,6 +21,14 @@ fn name_of(name: &str) -> String {
 /// Lets the engine write everything the game needs into `folder`. It reads the files back the way the game does and
 /// refuses when something differs. Answers with what it wrote, or `{ "exists": .. }` when files of somebody else are in the way.
 pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite: bool) -> Answer {
+    let made = session.job(|job| job.made.clone())?;
+    if made.plain() {
+        // Made from the saved version alone: it needs neither Blockbench nor the engine.
+        if session.running.load(std::sync::atomic::Ordering::SeqCst) { return Err(t("error.stillWorking")) }
+        let content = session.version(session.current().ok_or_else(|| t("error.noModel"))?)?;
+        let (model, name, folder) = (session.id.clone(), name_of(name), folder.to_path_buf());
+        return tokio::task::spawn_blocking(move || crate::plain::export(&content, &model, &name, mod_root(&folder).as_deref(), &folder, overwrite)).await.map_err(|error| error.to_string())?;
+    }
     if session.app.window().is_none() { return Err(t("trouble.window")) }
     let _hold = session.hold();
     session.ready().await?;
@@ -30,7 +38,6 @@ pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite
     session.load(&session.version(n)?).await?;
     session.open_engine(Some(folder))?;
     let mut args = json!({ "folder": crate::door::outside(folder), "name": name_of(name), "overwrite": overwrite });
-    let made = session.job(|job| job.made.clone())?;
     if made.java() && ["item", "block"].contains(&made.kind.as_str()) { args["kind"] = made.kind.clone().into() }
     if made.java() && made.kind == "block" { args["companions"] = true.into() }
     if mod_root(folder).is_none() {

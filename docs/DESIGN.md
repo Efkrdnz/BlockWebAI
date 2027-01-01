@@ -30,7 +30,7 @@ What stops all of it is the same for all models (Claude Code missing, too old, n
 
 **A tool that never comes back.** If Blockbench doesn't answer for a minute after a call has failed, it is started anew with the model as last saved, and the AI is told what happened.
 
-**What it becomes is part of the model.** Kind, GeckoLib or plain Java, and version are chosen before it starts, with the last choice as the default. A finished model is not converted, because plain Java allows one axis and steps of 22.5 degrees: it is made anew beside the old one.
+**What it becomes is part of the model.** Kind, GeckoLib or plain Java, and version are chosen before it starts, with the last choice as the default. A finished model is not converted, because plain Java allows one axis and steps of 22.5 degrees: it is made anew beside the old one. An item for NeoForge 1.21.4 without any other mod is built like one for GeckoLib; only saving differs: `src/plain.rs` turns the `.bbmodel` into `weapon.json` and `texture.png`, and `src/AnimatedWeapons.java` draws them in the game. Files that nobody has changed since carry a seal and are replaced without a question.
 
 ## The build video
 

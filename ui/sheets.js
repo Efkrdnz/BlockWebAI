@@ -26,8 +26,8 @@ async function readable(file) {
 }
 
 /** What it becomes in the game: two short choices, with a sensible answer already in them. */
-const KINDS = ['', 'item', 'block', 'creature', 'armor'], WAYS = ['geckolib-1.21.1', 'geckolib-1.20.1', 'java-1.21.1', 'java-1.20.1'];
-export const wayOf = (way) => t(way.startsWith('java') ? 'way.java' : 'way.geckolib', { version: way.split('-')[1] });
+const KINDS = ['', 'item', 'block', 'creature', 'armor'], WAYS = ['geckolib-1.21.1', 'geckolib-1.20.1', 'plain-1.21.4', 'java-1.21.1', 'java-1.20.1'];
+export const wayOf = (way) => t(`way.${way.split('-')[0]}`, { version: way.split('-')[1] });
 function target(way, kind = '') {
 	const now = { kind, way };
 	const pick = (name, options, label) => h('select', { 'aria-label': label, onchange: (e) => ((now[name] = e.target.value), draw()) }, options.map(([value, text]) => h('option', { value, selected: value === now[name] }, text)));
@@ -37,8 +37,12 @@ function target(way, kind = '') {
 		// Armour of plain Minecraft is no model file.
 		for (const option of ways.options) option.disabled = now.kind === 'armor' && option.value.startsWith('java');
 		if (now.kind === 'armor') ways.value = now.way = now.way.replace('java', 'geckolib');
-		const java = now.way.startsWith('java');
-		show(note, [java, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : java ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
+		// The renderer that comes along draws items only.
+		const item = ['', 'item'].includes(now.kind);
+		for (const option of ways.options) if (option.value.startsWith('plain')) option.disabled = !item;
+		if (!item && now.way.startsWith('plain')) ways.value = now.way = WAYS[0];
+		const [drawn] = now.way.split('-');
+		show(note, [drawn, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : drawn === 'plain' ? t(now.kind ? 'made.plainAbout' : 'made.plainItems') : drawn === 'java' ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
 	};
 	const node = h('.target', h('span', t('made.title')), h('.row.tight', pick('kind', KINDS.map((kind) => [kind, t(`kind.${kind || 'auto'}`)]), t('made.kind')), ways), note);
 	draw();
@@ -198,6 +202,8 @@ export function save(job, state, version, done) {
 	const { local } = line.device;
 	const small = narrow() || !local;
 	let what = 'mod', working = false, exists = false;
+	// Models from before there was a choice are for GeckoLib.
+	const drawn = job.made.way.split('-')[0] || 'geckolib';
 	const file = job.name.trim().replace(/\s+/g, '_').toLowerCase() || 'model';
 	const kinds = h('.two', { role: 'group', 'aria-label': t('save.what') }), body = h('.foot-rows');
 	const folder = h('input', { value: state.settings.folder, placeholder: t('save.folderExample'), 'aria-label': t('save.folder'), spellcheck: false, oninput: () => ((exists = false), draw()) });
@@ -229,9 +235,9 @@ export function save(job, state, version, done) {
 		draw();
 	};
 	const draw = () => {
-		show(kinds, [what], () => ['mod', 'model'].map((one) => h('button', { ...pressed(what === one), onclick: () => ((what = one), draw()) }, h('strong', t(`save.${one}`)), t(one === 'mod' ? `save.modAbout.${job.made.way.startsWith('java') ? (job.made.kind === 'creature' ? 'creature' : 'java') : 'geckolib'}` : 'save.modelAbout'))));
+		show(kinds, [what], () => ['mod', 'model'].map((one) => h('button', { ...pressed(what === one), onclick: () => ((what = one), draw()) }, h('strong', t(`save.${one}`)), t(one === 'mod' ? `save.modAbout.${drawn === 'java' && job.made.kind === 'creature' ? 'creature' : drawn}` : 'save.modelAbout'))));
 		show(body, [what, working, exists, small], () => {
-			if (working) return h('.state', h('span.spin'), t(what === 'mod' ? 'save.working' : 'save.moment'));
+			if (working) return h('.state', h('span.spin'), t(what === 'mod' && drawn !== 'plain' ? 'save.working' : 'save.moment'));
 			const zipped = h(small ? 'button.main' : 'button.bare', { onclick: () => quietly(zip()) }, t(small ? 'save.downloadHere' : 'save.zip'));
 			if (what === 'model') return h('button.main', { onclick: () => quietly(model()) }, t('save.download'));
 			if (!local) return zipped;

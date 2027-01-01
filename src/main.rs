@@ -16,6 +16,7 @@ mod launch;
 mod mac;
 mod mcp;
 mod mp4;
+mod plain;
 mod run;
 mod script;
 mod session;

@@ -103,18 +103,28 @@ pub struct Line {
 pub struct Made {
     /// item, block, creature, armor. Empty: the AI sees it from the picture and says so in its plan.
     pub kind: String,
-    /// geckolib-1.21.1, geckolib-1.20.1, java-1.21.1, java-1.20.1. Empty: from before there was a choice.
+    /// geckolib-1.21.1, geckolib-1.20.1, plain-1.21.4, java-1.21.1, java-1.20.1. Empty: from before there was a choice.
     pub way: String,
 }
 pub const KINDS: [&str; 4] = ["item", "block", "creature", "armor"];
-pub const WAYS: [&str; 4] = ["geckolib-1.21.1", "geckolib-1.20.1", "java-1.21.1", "java-1.20.1"];
+pub const WAYS: [&str; 5] = ["geckolib-1.21.1", "geckolib-1.20.1", "plain-1.21.4", "java-1.21.1", "java-1.20.1"];
 impl Made {
     /// What a window sent, or what of it makes sense.
     pub fn new(kind: &str, way: &str, usual: &str) -> Made {
         let kind = if KINDS.contains(&kind) { kind } else { "" };
         let way = if WAYS.contains(&way) { way } else { usual };
         // Plain Minecraft draws armour from code that a model file cannot replace.
-        Made { kind: kind.into(), way: if kind == "armor" { way.replace("java", "geckolib") } else { way.into() } }
+        let mut made = Made { kind: kind.into(), way: if kind == "armor" { way.replace("java", "geckolib") } else { way.into() } };
+        made.settle();
+        made
+    }
+    /// Once it is known what it becomes: the renderer of `plain` draws items only.
+    pub fn settle(&mut self) {
+        if self.plain() && !["", "item"].contains(&self.kind.as_str()) { self.way = crate::plain::INSTEAD.into() }
+    }
+    /// Built as for GeckoLib, but drawn in the game by a renderer that comes along, see plain.rs.
+    pub fn plain(&self) -> bool {
+        self.way.starts_with("plain")
     }
     pub fn java(&self) -> bool {
         self.way.starts_with("java")
@@ -147,6 +157,10 @@ impl Made {
         }
         if self.java() && (self.kind.is_empty() || self.kind == "creature") {
             text += "\nA creature of plain Minecraft is built from Java model classes: whole pixels, box UV, bones that turn freely, clips that the engine writes as Java code.";
+        }
+        if self.plain() {
+            text += "\nIn the game the item needs no other mod, its own renderer draws it. Build it exactly as for GeckoLib: every part turns freely, flat cut planes, glow, moving textures and bones that move are all there. One clip that loops plays all the time (misc.idle), and a clip that plays once and is called attack.swing plays at every hit; other clips stay unseen.";
+            if self.kind.is_empty() { text += " This is for items only: a block, a creature or armour is made for GeckoLib." }
         }
         text
     }
@@ -426,6 +440,10 @@ mod tests {
         assert!(Made::new("item", "java-1.20.1", "").told().starts_with("java_block.1_20_1") && Made::new("creature", "java-1.21.1", "").told().starts_with("vanilla_entity.1_21_1"));
         assert!(Made::new("", "java-1.21.1", "").told().contains("22.5") && !Made::new("", "java-1.21.1", "").told().contains("armor"));
         assert!(Made::new("block", "geckolib-1.21.1", "").told().starts_with("geckolib4.block"));
+        let plain = Made::new("item", "plain-1.21.4", "");
+        assert!(plain.told().starts_with("geckolib4.item") && plain.told().contains("freely") && plain.plain() && !plain.java() && !plain.still());
+        assert_eq!(Made::new("creature", "plain-1.21.4", "").way, "geckolib-1.21.1");
+        assert_eq!(Made::new("", "", "plain-1.21.4").way, "plain-1.21.4");
         assert!(Made::new("item", "java-1.21.1", "").still() && !Made::new("creature", "java-1.21.1", "").still());
     }
     #[test]

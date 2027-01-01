@@ -311,6 +311,7 @@ export class JobPage {
 	#kept(result, version) {
 		const n = result.files?.length;
 		return h('.saved', h('strong', t(result.folder ? 'saved.mod' : 'saved.download')), h('span.dim-text', result.folder ? t('saved.modAbout', { n, folder: result.folder }) : t('saved.downloadAbout', { name: result.name })),
+			this.job.made.way.startsWith('plain') && !result.name?.endsWith('.bbmodel') ? h('span.dim-text', t('saved.plainAbout')) : null,
 			h('.row', result.folder && line.device.local ? press('saved.folder', () => ask('openFolder', '', 'mod')) : null, press('saved.again', () => save(this.job, this.state, version, () => this.#aside()), '.bare')));
 	}
 	async #remove() {

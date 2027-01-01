@@ -25,6 +25,14 @@ const nowhere = join(home, 'nowhere');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
+/** What a file of Blockbench holds, as far as the program itself looks into it. */
+const BLADE = {
+	resolution: { width: 1, height: 1 },
+	textures: [{ name: 'blade.png', source: PIXEL }],
+	outliner: [{ uuid: 'b', name: 'blade', origin: [0, 0, 0], children: ['c'] }],
+	elements: [{ uuid: 'c', type: 'cube', from: [0, 0, 0], to: [1, 9, 1], rotation: [0, 10, 33], origin: [0, 0, 0], faces: { north: { uv: [0, 0, 1, 1], texture: 0 } } }],
+};
+
 const launch = (...args) => spawn(RUN[0] ?? BIN, [...RUN.slice(1), ...(RUN.length ? [BIN] : []), ...args], { env: { ...process.env, ...(RUN.length || windows ? {} : { PATH: bin, HOME: nowhere }), STANDIN: join(home, 'standin'), BLOCKWEBAI_HOME: RUN.length ? `Z:${home}` : home, BLOCKWEBAI_STAY: '1', BLOCKWEBAI_BROWSER: join(bin, 'browser') }, stdio: ['pipe', 'pipe', 'inherit'] });
 const firstLine = (child) => new Promise((resolve, reject) => {
 	const lines = createInterface({ input: child.stdout });
@@ -76,7 +84,7 @@ class FakeBlockbench {
 	}
 	#act({ act, args }) {
 		this.acts.push([act, args]);
-		if (act === 'compile') return this.cubes ? { facts: this.facts(), content: JSON.stringify({ meta: { creation_time: Date.now() }, cubes: this.cubes }) } : null;
+		if (act === 'compile') return this.cubes ? { facts: this.facts(), content: JSON.stringify({ meta: { creation_time: Date.now(), format_version: '5.0' }, cubes: this.cubes, ...BLADE }) } : null;
 		if (act === 'load') this.cubes = JSON.parse(args[0].content).cubes;
 		if (act === 'load' || act === 'facts') return this.facts();
 		if (act === 'film') return { total: 1, pictures: [PIXEL] };
@@ -330,6 +338,36 @@ test('a model goes into the mod, or into a zip', { skip: windows || RUN.length >
 	assert.match(zip.headers.get('content-disposition'), /Test%20blade\.zip/);
 	assert.equal(Buffer.from(await zip.arrayBuffer()).subarray(0, 4).toString('latin1'), 'PK\x03\x04');
 	assert.deepEqual(existsSync(join(home, 'desks', ids[1].slice(0, -2), 'session-A/export')) ? readdirSync(join(home, 'desks', ids[1].slice(0, -2), 'session-A/export')) : [], []);
+});
+
+test('an item without any other mod is written by the program itself', { skip: windows || RUN.length > 0 }, async () => {
+	mood({ slow: 100 });
+	const other = await me.call('again', ids[0], { kind: 'item', way: 'plain-1.21.4' });
+	const made = await reaches(other, 'done', 60_000);
+	assert.deepEqual([made.made, made.still], [{ kind: 'item', way: 'plain-1.21.4' }, false]);
+	assert.match(seen().filter(({ tool }) => tool === 'desk_task').at(-1).text, /geckolib4\.item[^]*no other mod/);
+	const mod = join(home, 'steel mod');
+	mkdirSync(join(mod, 'src/main/java/org/steel'), { recursive: true });
+	writeFileSync(join(mod, 'build.gradle'), 'net.neoforged.moddev');
+	writeFileSync(join(mod, 'gradle.properties'), 'mod_id=steel\nminecraft_version=1.21.4\n');
+	writeFileSync(join(mod, 'src/main/java/org/steel/Steel.java'), 'package org.steel;\n@Mod("steel")\nclass Steel {}\n');
+	const { files } = await me.call('save', other, { folder: mod });
+	const item = files.find((file) => file.endsWith('weapon.json'));
+	assert.match(item, /^src\/main\/resources\/assets\/steel\/animated_weapons\/\w+\/weapon\.json$/);
+	assert.equal(JSON.parse(readFileSync(join(mod, item), 'utf8')).bones[0].quads.length, 26);
+	assert.match(readFileSync(join(mod, 'src/main/java/org/steel/client/AnimatedWeapons.java'), 'utf8'), /^package org\.steel\.client;/);
+	writeFileSync(join(mod, item), '{}');
+	assert.match((await me.call('save', other, { folder: mod })).exists, /weapon\.json/);
+	assert.equal(readFileSync(join(mod, item), 'utf8'), '{}', 'nothing is replaced without a question');
+	assert.equal((await me.call('save', other, { folder: mod, overwrite: true })).files.length, 3);
+	const zip = Buffer.from(await (await me.get(`/api/files/${other}`)).arrayBuffer()).toString('latin1');
+	for (const part of ['AnimatedWeapons.java', 'assets/my_mod/animated_weapons/', 'readme.txt']) assert.ok(zip.includes(part), part);
+	// A creature cannot be drawn that way.
+	const creature = await me.call('again', ids[0], { kind: 'creature', way: 'plain-1.21.4' });
+	assert.equal((await job(creature)).made.way, 'geckolib-1.21.1');
+	await me.call('remove', creature);
+	await me.call('remove', other);
+	await me.call('settings', { made: 'geckolib-1.21.1' });
 });
 
 test('what is in the way is named, and afterwards everything goes on by itself', { skip: windows || RUN.length > 0 }, async () => {

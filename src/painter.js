@@ -51,6 +51,18 @@ const scales = (long, wide) => (s, a) => {
 	const row = Math.floor(s / long), odd = row & 1 ? 0.5 : 0, c = a / wide + odd, x = (c - Math.floor(c)) * 2 - 1, y = s / long - row, low = Math.abs(x) ** 2 * 0.55;
 	return y < low ? { id: hash(row - 1, Math.floor(a / wide + 0.5 - odd)), tip: clamp(1 - low + y), rim: true } : { id: hash(row, Math.floor(c)), tip: clamp((y - low) / (1 - low)) * 0.8, rim: y - low < 0.12 };
 };
+/** A crack or vein that glows, over what lies under it: vein(points, { color, core, width, curve })(p, '#under'). Bright in the middle, dark along its border, its light falls on what is near; it runs out thin. */
+const vein = (points, { color = '#3ee08a', core = '#e8fff2', width = 0.5, reach = 4, curve = 0 } = {}) => {
+	const line = path(points, { curve });
+	return (p, under) => {
+		const { d, t } = line(p), w = width * (1 - 0.6 * t);
+		if (d < w * 0.5) return { color: core, glow: true };
+		if (d < w) return { color, glow: true };
+		if (under === null || typeof under === 'object') return under;
+		if (d < w + 0.3) return mix(under, '#04060c', 0.55);
+		return d < w * reach ? mix(under, color, Math.round(4 * (1 - d / (w * reach))) * 0.11) : under;
+	};
+};
 /** Light on a pixel, 0 to 1, from the upper left, on the back as on the front, darker in nooks. rough: patches of brush strokes. */
 const lit = (p, { rough = 0.1, size = 5 } = {}) => clamp(p.light - p.deep * 0.45 + (rough ? (noise(p, size) - 0.5) * 2 * rough : 0));
 

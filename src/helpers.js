@@ -198,6 +198,16 @@ function __cut(name, bone, o, x, y, outlines) {
 function plate(name, bone, outline, { z = 0, plane = { o: [0, 0, z], x: [1, 0, 0], y: [0, 1, 0] }, holes = [] } = {}) {
 	return [__cut(name, bone, plane.o, V.unit(plane.x), V.unit(plane.y), [{ points: outline }, ...holes.map((points) => ({ points, out: true }))])];
 }
+/** A flat piece through three or more corners [x, y, z] anywhere in space: brim of a hat, plate of armour, side of a skull, wing. thick: a second one that much further in. */
+function facet(name, bone, corners, { thick = 0, grow = 0.1 } = {}) {
+	const o = [0, 1, 2].map((k) => corners.reduce((sum, v) => sum + v[k], 0) / corners.length), x = V.unit(V.sub(corners[1], corners[0]));
+	let normal = V.unit(corners.reduce((sum, a, i) => V.add(sum, V.cross(V.sub(a, o), V.sub(corners[(i + 1) % corners.length], o))), [0, 0, 0]));
+	if (V.dot(normal, [o[0], 0, o[2]]) < 0) normal = V.mul(normal, -1);
+	const y = V.cross(x, normal), flat = corners.map((v) => { const d = V.sub(v, o); return [V.dot(d, x), V.dot(d, y)]; }), outline = shrink(flat, -grow);
+	return [0, ...(thick ? [thick] : [])].map((deep, i) => __cut(i ? `${name}_in` : name, bone, V.sub(o, V.mul(normal, deep)), x, y, [{ points: outline }]));
+}
+/** A cube around `centre`, its own x and y axis pointing wherever you like, size along x, y and the third. */
+const box = (name, bone, centre, size, { x = [1, 0, 0], y = [0, 1, 0] } = {}) => turned(name, bone, centre, V.unit(x), V.unit(V.sub(y, V.mul(V.unit(x), V.dot(y, V.unit(x))))), size);
 /**
  * The ground face of a blade: a skin between two lines, front and back, in flat pieces that lean. za, zb: half the thickness
  * along a and along b, a number, a list from start to end, or t => number. outline: only what lies in it stays. holes: bites.

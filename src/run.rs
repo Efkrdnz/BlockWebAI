@@ -130,8 +130,10 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
     if !finished { read(session).await? }
     // A change begins from the version that the user was looking at, whatever Blockbench still holds.
     if finished && session.job(|job| job.talk.is_empty()).map_err(End::Problem)? { session.bench().await.map_err(End::Problem)? }
+    session.settle_way().await;
+    session.write_guide().map_err(End::Problem)?;
     // A model from before the desk laid out textures itself: its paint moves into a layout that has room for new parts.
-    if finished && !session.on_grid() { let _ = session.act("unwrap", json!([{ "adopt": true }])).await; }
+    if finished && !session.on_grid() && !session.by_file() { let _ = session.act("unwrap", json!([{ "adopt": true }])).await; }
     // What it looked like before a change, for the second look.
     let before = if finished { sides(session, &[0, 35, 180]).await } else { vec![] };
     let (mut lost, mut busy) = (0, 0);
@@ -232,6 +234,7 @@ unseen: what they point at that cannot be known from these words, in their own w
 /// The first message of a conversation, or the one with which it goes on after a break.
 fn opening(session: &Session, again: bool) -> String {
     let (stage, finished, changes) = session.work(|work| (work.stage.clone(), work.job.finished, work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>().join("\n"))).unwrap_or_default();
+    if finished && session.by_file() { return format!("The weapon is finished, and the user wants it changed:\n{changes}\nRead desk_task and weapon.py (desk_file without text). Change exactly this, so that it is seen at first glance, and keep everything else as it is. Look at it, then desk_submit with stage change.") }
     if finished { return format!("The model in Blockbench is finished, and the user wants it changed:\n{changes}\nRead desk_task, look at the model (bb_context, desk_look), change exactly this so that the user sees it at first glance, and keep everything else as it is, texture and movement included. A little thicker or thinner: bb_edit with inflate, which keeps the paint (size would stretch it). Clearly thicker, longer or smoother: work out the part's cubes anew in desk_script from model.cubes, with tips as sharp and curves as smooth as before, and paint that part again, cleaner than it was if it was speckled. Move neighbours of the same part a little where they would run into each other. Then desk_submit with stage change.") }
     if !changes.is_empty() { return format!("The user has looked at the {stage} and wants it changed:\n{changes}\nChange this, keep the rest, and hand the {stage} in again.") }
     if again { return format!("Go on where you were: the {stage}. desk_task says where everything stands, bb_context what is in Blockbench.") }
@@ -362,6 +365,7 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         }
     } else {
         // The engine turns the picture upright and lays both on one scale. Without a picture it has nothing to say.
+        if session.by_file() && let Some(path) = session.picture_file(refs.first().map_or("", String::as_str)) { let _ = session.tool("bb_reference", json!({ "picture": path })).await; }
         if !refs.is_empty() && let Ok(result) = session.tool("bb_match", json!({})).await && result["isError"] != true {
             content.push(words("Both upright on one scale. Red: missing in the model, blue: too much, amber: other colour."));
             for part in result["content"].as_array().into_iter().flatten() {
@@ -372,7 +376,10 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         content.extend(sides(session, &[0, 40, 90, 180, 215]).await);
         content.push(words("CLOSE-UPS from the front, then at an angle, top to bottom:"));
         content.extend(near(session).await);
-        if stage == "animation" { content.extend(film(session).await) }
+        if stage == "animation" {
+            if let Some(seen) = session.in_game.lock().unwrap().as_ref().filter(|_| session.by_file()) { content.extend([words("IN THE GAME: the slot (small, and enlarged), in the own hand, from outside, then the blow tick by tick with own eyes and from outside. Place and size in the hand are worked out by the program:"), message_picture(seen)]) }
+            content.extend(film(session).await)
+        }
     }
     if content.iter().filter(|part| part["type"] == "image").count() < 2 { return Ok(vec![]) }
     let mut about = vec![];
@@ -424,9 +431,9 @@ fn advice(answer: &Value) -> Option<String> {
     Some(answer["improve"].as_array()?.iter().filter_map(Value::as_str).take(6).map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))
 }
 /// Which of several ideas somebody would pick who sees them for the first time, and what would make it better.
-pub async fn choose(session: &Session, sheet: &[u8], names: &[String]) -> Option<String> {
+pub async fn choose(session: &Session, sheet: &[u8], names: &[String], order: &str) -> Option<String> {
     let answer = glance(session, sheet, |wish| format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{wish}".
-Above are designs for it, from left to right: {}. Each in colour, as a black outline, and as it would look in an inventory slot (small, and enlarged). They are flat sketches: judge the design, not the drawing.
+Above are designs for it, {order}: {}. Each in colour, as a black outline, and as it would look in an inventory slot (small, and enlarged). They are flat sketches: judge the design, not the drawing.
 
 {}
 

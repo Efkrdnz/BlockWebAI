@@ -7,6 +7,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statS
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { build } from 'esbuild';
+import { unzipSync, zipSync } from 'fflate';
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 const cache = join(root, 'cache');
@@ -33,7 +34,7 @@ function checkout(name) {
 /** One file, taken only when it is exactly the one written in sources.json. */
 function download(name) {
 	const { url, sha256 } = sources[name];
-	const file = join(cache, `${name}-${sha256.slice(0, 10)}.js`);
+	const file = join(cache, `${name}-${sha256.slice(0, 10)}`);
 	// curl knows the proxy and certificates of the machine.
 	if (!existsSync(file)) run('curl', ['-fsSL', '--retry', '3', '-o', file, url]);
 	if (createHash('sha256').update(readFileSync(file)).digest('hex') === sha256) return file;
@@ -123,8 +124,25 @@ async function engine() {
 	writeFileSync(join(dist, 'tools.json'), JSON.stringify({ ...tools, skill: skill(source) }));
 	// The film of how a model is built, see frame/film: loaded in place of the agent when the address asks for it.
 	await build({ entryPoints: { film: join(root, 'frame/film/film.js'), camera: join(root, 'frame/film/camera.js') }, outdir: out, bundle: true, minify: true, format: 'esm', target: 'es2024', logLevel: 'warning' });
-	for (const file of ['boot.js', 'agent.js', 'look.js', 'motion.js', 'paint.js', 'skin.js', 'brush.js', 'glow.js']) cpSync(join(root, 'frame', file), join(out, file));
+	for (const file of ['boot.js', 'agent.js', 'look.js', 'motion.js', 'paint.js', 'skin.js', 'brush.js', 'glow.js', 'kit.js']) cpSync(join(root, 'frame', file), join(out, file));
 	cpSync(download('geckolib'), join(out, 'geckolib.js'));
+}
+
+/** Python for the browser with the few things that the weapon kit needs, and the kit itself. */
+function python() {
+	const out = join(dist, 'bb/desk/py'), from = join(root, 'node_modules/pyodide');
+	rmSync(out, { recursive: true, force: true });
+	mkdirSync(out, { recursive: true });
+	for (const [file, as = file] of [['pyodide.mjs'], ['pyodide.asm.mjs'], ['pyodide.asm.wasm'], ['python_stdlib.zip', 'stdlib.zip']]) cpSync(join(from, file), join(out, as));
+	const { info } = JSON.parse(readFileSync(join(from, 'pyodide-lock.json'), 'utf8'));
+	writeFileSync(join(out, 'lock.json'), JSON.stringify({ info, packages: {} }));
+	// A third of it is tests, and the rest of what is left out is for those who compile against it.
+	const all = unzipSync(readFileSync(download('numpy')), { filter: ({ name }) => !/\/tests?\/|_tests?\.|_tests\b|\.pyi$|\/include\/|\/lib\/.*\.a$|^numpy\/(f2py|typing|_pyinstaller|distutils|ctypeslib)\/(?!__init__)|dist-info/.test(name) && !name.endsWith('/') });
+	writeFileSync(join(out, 'numpy.zip'), zipSync(all, { level: 9 }));
+	const texts = (folder, wanted = /\.(py|md|txt)$/) => Object.fromEntries(readdirSync(folder, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile() && wanted.test(entry.name)).map((entry) => join(entry.parentPath, entry.name)).sort().map((file) => [relative(folder, file).replaceAll('\\', '/'), readFileSync(file, 'utf8')]));
+	writeFileSync(join(out, 'ours.json'), JSON.stringify(texts(join(root, 'py'))));
+	cpSync(join(root, 'py/fast.js'), join(out, 'fast.js'));
+	writeFileSync(join(dist, 'kit.json'), JSON.stringify(texts(join(root, 'kit'))));
 }
 
 mkdirSync(dist, { recursive: true });
@@ -132,6 +150,7 @@ if (process.argv.includes('--ui')) await ui();
 else {
 	if (!process.argv.includes('--frame')) await blockbench();
 	await Promise.all([engine(), process.env.NO_UI ? null : ui()]);
+	python();
 }
 const files = readdirSync(dist, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name));
 console.log(`dist: ${files.length} files, ${(files.reduce((sum, file) => sum + statSync(file).size, 0) / 1048576).toFixed(1)} MB`);

@@ -101,7 +101,7 @@ const SPARE: [&str; 20] = ["bb_brief", "bb_look", "bb_motion", "bb_filmstrip", "
 /// What a led AI is offered. The engine's full descriptions are as long as a short novel and would be read anew for every
 /// model, so it gets those it needs, in few words. The engine still understands everything that it always did.
 fn offered(all: &[Value], led: bool, grid: bool) -> Vec<Value> {
-    if !led { return DESK_TOOLS.iter().chain(all).cloned().collect() }
+    if !led { return DESK_TOOLS.iter().cloned().chain(crate::kit::own()).chain(all.iter().cloned()).collect() }
     DESK_TOOLS.iter().cloned().chain(all.iter().filter(|tool| grid || !SPARE.contains(&tool["name"].as_str().unwrap_or(""))).map(|tool| {
         let mut tool = tool.clone();
         if !grid {
@@ -162,6 +162,7 @@ pub async fn answer(app: &App, session: &Arc<Session>, body: &Bytes) -> Response
             json!({ "protocolVersion": wanted, "capabilities": { "tools": {} }, "serverInfo": { "name": "blockbench", "title": "Blockbench", "version": env!("CARGO_PKG_VERSION") }, "instructions": words })
         }
         "ping" => json!({}),
+        "tools/list" if session.led() && session.by_file() => json!({ "tools": crate::kit::tools(&DESK_TOOLS, session.desk(|desk| !desk.data.refs.is_empty()).unwrap_or(true)) }),
         "tools/list" => json!({ "tools": offered(app.tools["tools"].as_array().unwrap(), session.led(), session.on_grid()).into_iter().filter(|tool| tool["name"] != "bb_mesh" || session.has_mesh()).collect::<Vec<_>>() }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");

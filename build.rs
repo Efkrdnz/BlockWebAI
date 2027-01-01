@@ -29,7 +29,7 @@ fn main() {
         let mut packer = GzEncoder::new(Vec::new(), Compression::best());
         packer.write_all(&data).unwrap();
         let packed = packer.finish().unwrap();
-        let smaller = packed.len() + 100 < data.len() && name != "tools.json";
+        let smaller = packed.len() + 100 < data.len() && !["tools.json", "kit.json"].contains(&name.as_str());
         fs::write(format!("{out}/{n}"), if smaller { &packed } else { &data }).unwrap();
         table += &format!("({name:?}, {smaller}, include_bytes!(concat!(env!(\"OUT_DIR\"), \"/{n}\"))),\n");
     }

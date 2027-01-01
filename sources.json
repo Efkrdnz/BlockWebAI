@@ -2,6 +2,7 @@
 	"sources": {
 		"blockbench": { "url": "https://github.com/JannisX11/blockbench", "commit": "a9603c8f144de07ef2fad03102fe0ef648ff014e", "about": "v5.2.4", "packages": true },
 		"engine": { "url": "https://github.com/Efkrdnz/Blockbench-MCP", "commit": "7844d7056e33c05e1f237cf91109b152e373a23c", "about": "main, 30 Dec 2026", "packages": true },
-		"geckolib": { "url": "https://raw.githubusercontent.com/JannisX11/blockbench-plugins/f016d249902973928a63136ae43c352f826651b3/plugins/geckolib/geckolib.js", "sha256": "55d29fb29a888bcc60a8f1250c945e2835883add69f1aa4007ff7c7bf994b30f", "about": "4.2.5" }
+		"geckolib": { "url": "https://raw.githubusercontent.com/JannisX11/blockbench-plugins/f016d249902973928a63136ae43c352f826651b3/plugins/geckolib/geckolib.js", "sha256": "55d29fb29a888bcc60a8f1250c945e2835883add69f1aa4007ff7c7bf994b30f", "about": "4.2.5" },
+		"numpy": { "url": "https://files.pythonhosted.org/packages/03/bb/0b255999cbec85fd50dbfcbc231f2a4c2ad074e5684621e172ecb3740c42/numpy-2.6.0-cp314-cp314-pyemscripten_2026_0_wasm32.whl", "sha256": "25d2d483a1f15de63ea4a840f2ba0995bcf6e752a51394d67d3460632022a7fc", "about": "2.6.0, for the Python of pyodide" }
 	}
 }

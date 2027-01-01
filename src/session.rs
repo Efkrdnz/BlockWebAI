@@ -90,10 +90,15 @@ pub struct Session {
     /// Pages of the craft that this conversation has been given.
     given: Mutex<std::collections::HashSet<String>>,
     /// How often a second pair of eyes has looked at ideas.
-    sketched: AtomicU32,
+    pub sketched: AtomicU32,
     /// What the AI has defined for its scripts, see script.rs.
     library: Mutex<String>,
     refused: AtomicU32,
+    /// Made from a file with the weapon kit, see kit.rs, and the files.
+    pub filed: AtomicBool,
+    pub files: Mutex<std::collections::BTreeMap<String, String>>,
+    /// The finished weapon in the slot and in the hand.
+    pub in_game: Mutex<Option<Value>>,
     /// Folders the engine may read and write now.
     roots: Mutex<Vec<PathBuf>>,
 }
@@ -142,7 +147,7 @@ impl Session {
             app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
             host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
-            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), given: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), given: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), filed: AtomicBool::new(false), files: Mutex::default(), in_game: Mutex::default(), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
@@ -284,7 +289,11 @@ impl Session {
         self.app.tell(&page, "host", json!({ "id": self.id, "letter": letter, "key": key }));
         self.changed();
     }
-    fn frame(&self) -> Option<Arc<Frame>> {
+    pub fn show_tool(&self, tool: Value) {
+        self.live.lock().unwrap().tool = Some(tool).filter(|tool| !tool.is_null());
+        self.changed();
+    }
+    pub fn frame(&self) -> Option<Arc<Frame>> {
         self.host.lock().unwrap().as_ref()?.frame.clone()
     }
     pub async fn act(&self, act: &str, args: Value) -> Answer {
@@ -444,7 +453,7 @@ impl Session {
 
     // ---- history
 
-    fn soil(&self, by: &str, label: impl Into<String>) {
+    pub fn soil(&self, by: &str, label: impl Into<String>) {
         let now = Instant::now();
         let mut dirty = self.dirty.lock().unwrap();
         let since = dirty.as_ref().map_or(now, |old| old.since);
@@ -514,7 +523,7 @@ impl Session {
             "desk_progress" => return self.progress(&args),
             "desk_script" => return Box::pin(self.script(&args)).await,
             "desk_design" => return self.design(&args).await.unwrap_or_else(|problem| text(problem, true)),
-            "desk_paint" | "desk_look" => {}
+            "desk_paint" | "desk_look" | "desk_file" | "desk_kit" => {}
             "desk_submit" => return self.submit(&args).await.unwrap_or_else(|problem| text(problem, true)),
             _ => {}
         }
@@ -528,6 +537,8 @@ impl Session {
         if writes && name.starts_with("bb_") && self.undesigned() { return text("There is no picture of this, so it is designed first: desk_design with three ideas that differ, then take one. The model is made from that drawing.", true) }
         // Right after the start, or when the page was loaded again: the new one is asked for a new Blockbench.
         let _ = timeout(Duration::from_secs(60), self.ready()).await;
+        if name == "desk_file" { return Box::pin(self.file(&args)).await.unwrap_or_else(|problem| text(problem, true)) }
+        if name == "desk_kit" { return Box::pin(self.kit(args["run"].as_str().unwrap_or(""))).await.unwrap_or_else(|problem| text(problem, true)) }
         if name == "desk_paint" { return self.paint(&args).await }
         if name == "desk_look" { return self.glimpse(&args).await.unwrap_or_else(|problem| text(problem, true)) }
         if name == "bb_brief" && number(&args["limits"], "cubes") > 400 { args["limits"]["cubes"] = 400.into() }
@@ -595,6 +606,7 @@ impl Session {
     }
     /// The form stands: one fine texture for all of it. What to tell the AI about it.
     pub async fn lay_out(&self) -> String {
+        if self.by_file() { return " Now draw on it: the Paint part of the page you have. What runs over several pieces is one drawing in u and v.".into() }
         if self.on_grid() { return String::new() }
         match self.act("unwrap", json!([{ "kind": self.kind(), "again": true }])).await {
             Ok(skin) if !skin.is_null() => {
@@ -658,7 +670,7 @@ impl Session {
     /// The AI has looked at the picture and says what it sees.
     fn plan(&self, args: &Value) -> Answer {
         let plan = args["request"].as_str().unwrap_or("").trim().to_string();
-        if plan.chars().count() < 200 { return Err("The request is too thin. Write it the way a demanding customer with the picture in hand would: every main part with its form, proportion and depth, what runs in curves, what is sharp, materials and colours, what glows, what moves, how much detail.".into()) }
+        if plan.chars().count() < 200 && !self.by_file() { return Err("The request is too thin. Write it the way a demanding customer with the picture in hand would: every main part with its form, proportion and depth, what runs in curves, what is sharp, materials and colours, what glows, what moves, how much detail.".into()) }
         let parts = parts_in(&args["parts"]);
         if parts.len() < 2 { return Err("Name the main parts, two at least.".into()) }
         let name = args["name"].as_str().unwrap_or("").trim().chars().take(40).collect::<String>();
@@ -675,7 +687,7 @@ impl Session {
         })?;
         self.save_desk();
         self.changed();
-        Ok(text("Noted. The user sees the parts. Now build the shape, part by part: before each one desk_progress with its name.", false))
+        Ok(text(if self.by_file() { "Noted. The user sees the parts. Now build the shape." } else { "Noted. The user sees the parts. Now build the shape, part by part: before each one desk_progress with its name." }, false))
     }
     fn progress(&self, args: &Value) -> Value {
         let word = |name: &str| args[name].as_str().unwrap_or("").trim().chars().take(140).collect::<String>();
@@ -733,7 +745,7 @@ impl Session {
         json!({ "content": content })
     }
     /// Nothing to go by yet but words, and nothing built.
-    fn undesigned(&self) -> bool {
+    pub fn undesigned(&self) -> bool {
         self.running.load(SeqCst) && self.desk(|desk| {
             let work = desk.work(&self.slot);
             work.stage == "shape" && !work.job.finished && desk.data.refs.is_empty()
@@ -779,7 +791,7 @@ impl Session {
             let names: Vec<String> = designs.iter().map(|design| design.name.clone()).collect();
             content.push(json!({ "type": "image", "data": to_base64(&sheet), "mimeType": "image/png" }));
             let quick = self.job(|job| job.quick)?;
-            let judged = if !quick && self.sketched.fetch_add(1, SeqCst) < 2 { crate::run::choose(self, &sheet, &names).await } else { None };
+            let judged = if !quick && self.sketched.fetch_add(1, SeqCst) < 2 { crate::run::choose(self, &sheet, &names, "from left to right").await } else { None };
             content.push(words(format!("From left to right: {}. Each in colour, as a black outline, and at the size of an inventory slot.\n\n{}", names.join(", "), judged.unwrap_or_else(|| "Look long. Which one is known at the size of a slot? Which one would a player remember?".into()))));
             content.push(words("Now draw the best one again, better: take the advice, sharpen the one idea that makes it special, add the second layer of form (bevels, channels, rivets, wraps, broken places) as shapes of their own, set the colours. Look at it, and when it is as good as you can make it, send it with take."));
             Ok(json!({ "content": content }))
@@ -846,15 +858,25 @@ impl Session {
         if number(&facts, "cubes") == 0 { return Err("There is no model in Blockbench yet.".into()) }
         // Whoever has a picture looks at both side by side first. Twice is enough: a thing seen at an angle may not fit it.
         let picture = self.desk(|desk| desk.data.refs.iter().any(|item| item.kind != "model"))?;
-        if picture && stage == "shape" && !self.matched.load(SeqCst) && !self.shown_to_itself.lock().unwrap().contains("shape") && self.refused.fetch_add(1, SeqCst) < 2 {
+        if picture && stage == "shape" && !self.by_file() && !self.matched.load(SeqCst) && !self.shown_to_itself.lock().unwrap().contains("shape") && self.refused.fetch_add(1, SeqCst) < 2 {
             return Err("Not yet: the model has changed since you last laid it beside the picture. Call bb_match (bb_reference first if you have not), look at both, and repair every difference that a person would notice, large ones first: width, length, direction of each part, missing hooks and points. Look also at how the outline is made: no steps where the picture is smooth, nothing loose. Then hand it in.".into());
         }
         // The first time it sees what the second pair of eyes will see, and has the chance to be quicker.
         if self.running.load(SeqCst) && ["shape", "texture"].contains(&stage) && self.shown_to_itself.lock().unwrap().insert(stage.into()) {
             if stage == "shape" { self.part_planes().await }
-            let mut content = vec![words(format!("Before the {stage} goes: these are the pictures that a strict second pair of eyes is about to get: front, angle, side, back, back at an angle, then close-ups from top to bottom, front and angle. Look at every one as if you had not made it. What would you find fault with? Steps in an outline, a blunt tip, a gap, a part that hangs in the air, an empty area, paint that stops at a border, a side that was forgotten? Repair that now, then desk_submit again. If there is truly nothing, submit at once."))];
+            let found = if self.by_file() { self.checked().await } else { String::new() };
+            let mut content = vec![words(format!("{}Before the {stage} goes: these are the pictures that a strict second pair of eyes is about to get: front, angle, side, back, back at an angle, then close-ups from top to bottom, front and angle. Look at every one as if you had not made it. What would you find fault with? Steps in an outline, a blunt tip, a gap, a part that hangs in the air, an empty area, paint that stops at a border, a side that was forgotten? Repair that now, then desk_submit again. If there is truly nothing, submit at once.", if found.is_empty() { String::new() } else { format!("The kit's own check says:\n{found}\n\n") }))];
             content.extend(crate::run::sights(self).await);
             return Ok(json!({ "content": content }));
+        }
+        if self.by_file() && ["animation", "change"].contains(&stage) {
+            let seen = self.finish().await.map_err(|said| format!("It could not be finished:\n{said}"))?;
+            if self.running.load(SeqCst) && self.shown_to_itself.lock().unwrap().insert(stage.into()) && stage == "animation" {
+                let mut content = vec![words("Before it goes: the finished weapon in the slot, in the hand, and its blow, then moments of how it moves at rest. Look at each. Does it lie well in the fist, is it known in the slot, does the blow stay in the picture, does anything come apart? Repair what you see and desk_submit again. If there is nothing, submit at once.")];
+                content.extend(seen);
+                content.extend(crate::run::moments(self).await);
+                return Ok(json!({ "content": content }));
+            }
         }
         if stage == "texture" && number(&facts, "textures") == 0 { return Err("Nothing is painted yet: that is what desk_paint is for.".into()) }
         if stage == "shape" || stage == "change" { self.part_planes().await }
@@ -878,6 +900,7 @@ impl Session {
     }
     /// Cubes that share a plane flicker in the game. A hair's breadth between them is enough, and nobody has to think of it.
     async fn part_planes(&self) {
+        if self.by_file() { return }
         for _ in 0..2 {
             let Ok(found) = self.act("flicker", json!([])).await else { return };
             let change: Vec<Value> = found["lift"].as_array().into_iter().flatten().take(400).map(|one| json!({ "ref": one["cube"], "inflate": one["inflate"] })).collect();
@@ -902,6 +925,9 @@ impl Session {
     /// Gives a stage its place in the row of versions.
     pub async fn pass(&self, stage: &str) -> Option<u32> {
         self.entitle(&stage_title(stage)).await
+    }
+    pub fn picture_file(&self, name: &str) -> Option<String> {
+        self.desk(|desk| desk.data.refs.iter().find(|item| item.name == name).map(|item| crate::door::outside(&desk.refs().join(&item.file)))).ok()?
     }
     pub fn picture(&self, name: &str) -> Option<Value> {
         let path = self.desk(|desk| desk.data.refs.iter().find(|item| item.name == name).map(|item| desk.refs().join(&item.file))).ok()??;
@@ -936,15 +962,15 @@ impl Session {
     /// The page for the stage it is in, once in each conversation.
     pub fn stage_page(&self, again: bool) -> String {
         let Ok((stage, finished)) = self.work(|work| (work.stage.clone(), work.job.finished)) else { return String::new() };
-        let names: &[&str] = if finished { return String::new() } else if self.undesigned() { &["design.md"] } else { match (stage.as_str(), self.on_grid()) { ("shape", false) => &["plan.md", "shape.md"], ("shape", true) => &["plan.md", "grid-shape.md"], ("texture", false) => &["texture.md"], ("texture", true) => &["grid-texture.md"], _ => &["animation.md"] } };
+        let names: &[&str] = if self.by_file() { if self.undesigned() { &["pages/1-idea.md", "file-design.md"] } else if finished { &["pages/2-build.md"] } else if stage == "animation" { &["pages/3-motion.md", "file-motion.md"] } else { &["pages/2-build.md", "file-build.md"] } } else if finished { return String::new() } else if self.undesigned() { &["design.md"] } else { match (stage.as_str(), self.on_grid()) { ("shape", false) => &["plan.md", "shape.md"], ("shape", true) => &["plan.md", "grid-shape.md"], ("texture", false) => &["texture.md"], ("texture", true) => &["grid-texture.md"], _ => &["animation.md"] } };
         let mut given = self.given.lock().unwrap();
-        names.iter().filter(|name| given.insert(name.to_string()) || again).map(|name| format!("\n\n{}", craft::page(name))).collect()
+        names.iter().filter(|name| given.insert(name.to_string()) || again).map(|name| format!("\n\n{}", if name.starts_with("pages/") { crate::kit::page(name) } else { craft::page(name) })).collect()
     }
     /// A new conversation has read nothing yet.
     pub fn unread_pages(&self) { self.given.lock().unwrap().clear() }
     /// Claude Code reads the one, Codex the other, with what is different about its hands and eyes. Only in this folder: the user's own settings and skills stay as they are.
     pub fn write_guide(&self) -> Answer<()> {
-        let mut guide = craft::page("base.md");
+        let mut guide = if self.by_file() { crate::kit::guide(&self.handle()) } else { craft::page("base.md") };
         // The engine's own order of work fits what stands on the grid of the game: plain Java, creatures, armour.
         if self.on_grid() { guide += &format!("\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or("")) }
         for (name, first) in [("CLAUDE.md", ""), ("AGENTS.md", CODEX)] { fs::write(self.folder.join(name), format!("{first}{guide}")).map_err(crate::util::say(t("error.sessionFolder")))? }
@@ -981,7 +1007,7 @@ pub fn add_line(job: &mut Job, stage: &str, saw: String, does: String) {
 }
 
 /// From the way pages send pictures to the way tools do.
-fn shown_url(url: &str) -> Option<Value> {
+pub fn shown_url(url: &str) -> Option<Value> {
     let (head, data) = url.strip_prefix("data:")?.split_once(";base64,")?;
     Some(json!({ "type": "image", "data": data, "mimeType": head }))
 }

@@ -1,6 +1,7 @@
 // The desk's hand inside Blockbench: opens and saves the model, takes pictures, passes the AI's calls to the engine.
 import { corners, distance, dressUp, solids } from './look.js';
 import { brush } from './brush.js';
+import { kit } from './kit.js';
 import { glows, shine } from './glow.js';
 import { bones, flicker, pixels, texels } from './paint.js';
 import { clay, clips, effects, laid, trim, unpainted, unwrap } from './skin.js';
@@ -151,6 +152,12 @@ const api = {
 	effects: () => effects(),
 	laid: () => !!project() && laid(),
 	cut: () => !!project() && Cube.all.some((cube) => cube.clip),
+	/** The weapon kit in Python: see kit.js. */
+	kit,
+	/** The files a weapon was made from, kept inside the model, and a mark by which to see whether it is still as they made it. */
+	recipe(text) {
+		if (project()) Project.weapon_kit = text;
+	},
 	clay: () => still(() => (busy(), clay())),
 	unpainted: () => still(() => (project() ? unpainted() : [])),
 	trim: () => still(() => (busy(), trim())),

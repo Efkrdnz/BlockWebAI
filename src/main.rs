@@ -6,6 +6,7 @@ mod app;
 mod claude;
 mod codex;
 mod craft;
+mod kit;
 mod design;
 mod devices;
 mod door;
@@ -78,6 +79,7 @@ async fn told_to_end() {
 async fn run(args: &[String]) -> i32 {
     let home = env::var_os("BLOCKWEBAI_HOME").map(PathBuf::from).unwrap_or_else(|| folder().join("BlockWebAI"));
     craft::look_in(&home);
+    kit::look_in(&home);
     let note = home.join(".program/running.json");
     // Running already? Then this start only opens a window.
     if let Some(open) = fs::read(&note).ok().and_then(|text| serde_json::from_slice::<Value>(&text).ok()) {

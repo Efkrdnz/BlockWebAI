@@ -1,5 +1,5 @@
 //! One model on its way: the Blockbench it is built in, the AI that builds it, and what has come of it so far.
-use crate::{ai::{self, Size, Terminal}, app::App, claude::words, design, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, Job, KINDS, LogLine, Note, STAGES, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
+use crate::{ai::{self, Size, Terminal}, app::App, claude::words, craft, design, frame::Frame, lang::{self, t}, store::{Desk, DeskData, Entry, History, Job, KINDS, LogLine, Note, STAGES, Work, rank}, util::{Answer, from_url, hash, now, save, secret, to_base64}};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::SeqCst}}, time::Duration};
@@ -87,6 +87,8 @@ pub struct Session {
     matched: AtomicBool,
     /// The stages whose pictures the AI has been shown before handing in.
     shown_to_itself: Mutex<std::collections::HashSet<String>>,
+    /// Pages of the craft that this conversation has been given.
+    given: Mutex<std::collections::HashSet<String>>,
     /// How often a second pair of eyes has looked at ideas.
     sketched: AtomicU32,
     /// What the AI has defined for its scripts, see script.rs.
@@ -140,7 +142,7 @@ impl Session {
             app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
             host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
-            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), given: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
@@ -622,7 +624,7 @@ impl Session {
             parts.push(format!("# Target\n{}", if data.target.is_empty() { job.made.told() } else { format!("{} (for bb_project)", data.target) }));
             parts.push(if job.finished { "# Where the work stands\nThe model is finished and stands in Blockbench. When the changes are made, desk_submit with stage change.".into() } else {
                 let order: Vec<String> = STAGES.iter().map(|name| format!("{name}: {}", if work.approved.contains_key(*name) { "done" } else if *name == work.stage { "you are here" } else { "not yet" })).collect();
-                format!("# Where the work stands\n{}\nIn the words of bb_brief: shape is brief to form, texture is uv to texture, animation is the rest up to final. Where a bb_ tool tells you to move on, this order still holds.", order.join("\n"))
+                format!("# Where the work stands\n{}\nWhere a bb_ tool tells you to move on, this order still holds.", order.join("\n"))
             });
             let found: Vec<String> = job.lines.get(&work.stage).into_iter().flatten().map(|line| format!("{} {}", line.saw, line.does)).collect();
             if !found.is_empty() && !job.finished { parts.push(format!("# What the second look found in this stage so far\n{}", list(found))) }
@@ -630,6 +632,10 @@ impl Session {
             parts.push(format!("# Pictures and 3D files\n{}", if data.refs.is_empty() { "none".into() } else { format!("{}\nLook at them with desk_references before anything else.", list(data.refs.iter().map(|item| format!("{} ({})", item.name, match item.kind.as_str() { "model" => "3D file", "design" => "your own design, which the model is made from", _ => "picture" })).collect())) }));
             parts.push(format!("Texts that the user reads (names of parts, lines for desk_progress, summaries) are in {}, short and in everyday words.", lang::name()));
             text(parts.join("\n\n"), false)
+        }).map(|mut task| {
+            let page = self.stage_page(false);
+            if !page.is_empty() && let Some(content) = task["content"].as_array_mut() { content.push(words(page.trim().to_string())) }
+            task
         })
     }
     fn references(&self, wanted: Option<&str>) -> Answer {
@@ -751,7 +757,7 @@ impl Session {
                 let item = self.desk(|desk| desk.set_design(&one.name, &design::png(picture)).map(|item| (desk.refs().join(&item.file), item)))??;
                 self.save_desk();
                 let [left, bottom, right, top] = one.bounds();
-                content.push(words(format!("This drawing is your picture from now on. The user sees it, the second pair of eyes will lay the model beside it: its outline, proportions and colours are binding, depth and fine detail go beyond it.\nFile for bb_reference: {}\nIt is {:.1} wide and {:.1} high, {scale:.1} picture pixels to a model pixel; x {left:.1} to {right:.1}, y {bottom:.1} to {top:.1}. Your outlines are model pixels already: keep them in the library and build from them with cover, claw and between.", crate::door::outside(&item.0), right - left, top - bottom)));
+                content.push(words(format!("This drawing is your picture from now on. The user sees it, the second pair of eyes will lay the model beside it: its outline, proportions and colours are binding, depth and fine detail go beyond it.\nFile for bb_reference: {}\nIt is {:.1} wide and {:.1} high, {scale:.1} picture pixels to a model pixel; x {left:.1} to {right:.1}, y {bottom:.1} to {top:.1}. Your outlines are model pixels already: keep them in the library and build from them.{}", crate::door::outside(&item.0), right - left, top - bottom, self.stage_page(false))));
                 content.push(shown(&item.0, 1400));
                 return Ok(json!({ "content": content }));
             }
@@ -800,8 +806,10 @@ impl Session {
         let printed = value["printed"].as_str().unwrap_or("").to_string();
         self.matched.store(false, SeqCst);
         self.soil("ai", if label.is_empty() { "@step.bb_paint".to_string() } else { label.into() });
-        let mut content = vec![words(format!("{}{} pixels painted in {} colours{}. Below: front, at an angle, back{}. Look for a pattern that breaks off at the border of a cube, for grain without meaning and for parts that run into each other.", if printed.is_empty() { String::new() } else { format!("{printed}\n") }, number(&value, "painted"), number(&value, "colours"), match number(&value, "shines") { 0 => String::new(), n => format!(", {n} of them glow") }, if args["close"].is_string() { ", and that part from near" } else { "" }))];
-        let pictures = self.act("render", json!([{ "yaws": [0, 35, 180], "pitch": 10, "size": 760, "type": "image/webp", "paper": PAPER }])).await.unwrap_or_default();
+        let mut content = vec![words(format!("{}{} pixels painted in {} colours{}. Below: the whole{}. Look for a pattern that breaks off at the border of a cube, for grain without meaning and for parts that run into each other.", if printed.is_empty() { String::new() } else { format!("{printed}\n") }, number(&value, "painted"), number(&value, "colours"), match number(&value, "shines") { 0 => String::new(), n => format!(", {n} of them glow") }, if args["close"].is_string() { ", and that part from near" } else { "" }))];
+        // A part by part painter does not need the whole from all sides each time.
+        let yaws: &[i32] = if args["close"].is_string() { &[20] } else if args["parts"].is_array() { &[0, 35] } else { &[0, 35, 180] };
+        let pictures = self.act("render", json!([{ "yaws": yaws, "pitch": 10, "size": 760, "type": "image/webp", "paper": PAPER }])).await.unwrap_or_default();
         content.extend(pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?)));
         if let Some(part) = args["close"].as_str() {
             match self.act("render", json!([{ "yaws": [0, 40], "pitch": 14, "size": 900, "type": "image/webp", "paper": PAPER, "parts": [part] }])).await { Ok(pictures) => content.extend(pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?))), Err(problem) => content.push(words(problem)) }
@@ -915,9 +923,28 @@ impl Session {
         self.changed();
         Ok(())
     }
+    /// The desk leads it from stage to stage, nobody sits at its terminal.
+    pub fn led(&self) -> bool { self.running.load(SeqCst) }
+    /// Is there a 3D file to go by?
+    pub fn has_mesh(&self) -> bool { self.desk(|desk| desk.data.refs.iter().any(|item| item.kind == "model")).unwrap_or(true) }
+    /// Built on whole pixels, the way the engine alone would do it: not the large, freely turned items.
+    pub fn on_grid(&self) -> bool {
+        self.job(|job| job.made.java() || ["creature", "armor", "block"].contains(&job.made.kind.as_str())).unwrap_or(false)
+    }
+    /// The page for the stage it is in, once in each conversation.
+    pub fn stage_page(&self, again: bool) -> String {
+        let Ok((stage, finished)) = self.work(|work| (work.stage.clone(), work.job.finished)) else { return String::new() };
+        let names: &[&str] = if finished { return String::new() } else if self.undesigned() { &["design.md"] } else { match stage.as_str() { "shape" => &["plan.md", "shape.md"], "texture" => &["texture.md"], _ => &["animation.md"] } };
+        let mut given = self.given.lock().unwrap();
+        names.iter().filter(|name| given.insert(name.to_string()) || again).map(|name| format!("\n\n{}", craft::page(name))).collect()
+    }
+    /// A new conversation has read nothing yet.
+    pub fn unread_pages(&self) { self.given.lock().unwrap().clear() }
     /// Claude Code reads the one, Codex the other, with what is different about its hands and eyes. Only in this folder: the user's own settings and skills stay as they are.
     pub fn write_guide(&self) -> Answer<()> {
-        let guide = format!("{GUIDE}\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or(""));
+        let mut guide = craft::page("base.md");
+        // The engine's own order of work fits what stands on the grid of the game: plain Java, creatures, armour.
+        if self.on_grid() { guide += &format!("\n# How to model\n\nWhere this and the desk differ, the desk goes first.\n\n{}\n", self.app.tools["skill"].as_str().unwrap_or("")) }
         for (name, first) in [("CLAUDE.md", ""), ("AGENTS.md", CODEX)] { fs::write(self.folder.join(name), format!("{first}{guide}")).map_err(crate::util::say(t("error.sessionFolder")))? }
         Ok(())
     }
@@ -963,10 +990,18 @@ fn quieter(said: &str) -> String {
     const NOISE: [&str; 11] = ["geo.subpixel", "geo.budget", "geo.odd_angle", "geo.zfight", "uv.", "tex.density", "tex.unpainted", "tex.colors", "flat.edge_on", "geo.thick", "geo.flat_body"];
     let mut lines: Vec<&str> = said.lines().filter(|line| {
         let line = line.trim_start();
-        !["[tell] ", "[note] "].iter().filter_map(|mark| line.strip_prefix(mark)).any(|rest| NOISE.iter().any(|noise| rest.starts_with(noise))) && !line.starts_with("Fixed: ")
+        !["[tell] ", "[note] "].iter().filter_map(|mark| line.strip_prefix(mark)).any(|rest| NOISE.iter().any(|noise| rest.starts_with(noise))) && !line.starts_with("Fixed: ") && !line.starts_with("Adjusted to fit") && !line.contains("the stage is still") && !line.contains("bb_trace")
     }).collect();
     if lines.last() == Some(&"New findings:") { lines.pop(); }
-    lines.join("\n")
+    // The long list of what it has just asked for tells it nothing.
+    let listed = |line: &str| ["+ ", "~ ", "- "].iter().any(|mark| line.trim_start().starts_with(mark));
+    let (mut short, mut run) = (vec![], 0);
+    for line in lines {
+        run = if line.starts_with("  ") && listed(line) { run + 1 } else { if run > 6 { short.push(format!("  .. and {} more", run - 6)) } 0 };
+        if run <= 6 { short.push(line.to_string()) }
+    }
+    if run > 6 { short.push(format!("  .. and {} more", run - 6)) }
+    short.join("\n")
 }
 pub fn shown(path: &std::path::Path, limit: u32) -> Value {
     let picture = image::ImageReader::open(path).ok().and_then(|reader| reader.with_guessed_format().ok()).and_then(|reader| reader.decode().ok());
@@ -1021,124 +1056,19 @@ reach your eyes ONLY when your code passes them on. Call every tool this way:
 ```js
 // @exec: {"yield_time_ms": 120000, "max_output_tokens": 30000}
 const see = (r) => { for (const c of r.content) c.type === "image" ? image(c) : text(c.text); };
-see(await tools.mcp__blockbench__bb_look({}));
+see(await tools.mcp__blockbench__desk_look({}));
 ```
 
 - You work with your eyes. After every build and every painting, look, and say to yourself what is weak in what you see
   before you go on. A model that nobody has looked at is a bad model.
 - To read a tool's whole description and arguments: text(ALL_TOOLS.find((t) => t.name === "mcp__blockbench__bb_build").description).
-  Do that once for each tool before its first use: bb_build, bb_look, bb_paint, desk_script, desk_paint, desk_submit.
+  Do that once for each tool before its first use: desk_design, desk_script, desk_look, desk_paint, desk_submit.
 - Never end your answer with a plan or a question. Work until the stage is handed in with desk_submit.
-- Take the time it needs. A rich weapon is 150 to 400 cubes and dozens of calls. Ten boxes with a colour are not a result.
+- Take the time it needs. A rich weapon is 250 to 500 cubes and dozens of calls. Ten boxes with a colour are not a result.
 
 "#;
 /// What pictures lie on: both snow and coal stand out from it.
 pub const PAPER: &str = "#565c66";
-const GUIDE: &str = r#"# Modelling desk
-
-You turn a picture or a few words into a finished Minecraft model, alone. The user has given it to you and does something
-else meanwhile: nobody answers questions, nobody approves on the way. Everything goes through the tools of the
-"blockbench" server. No file edits, no shell, no web.
-
-You are a proud pixel artist whose models are bought because nobody can tell how they were made. You work with your
-eyes: build or paint a piece, look at it, say to yourself what is weakest, repair that, look again. Your first version is
-never the one you hand in.
-
-0. **Design, when there is no picture.** You are the designer then, and this decides more than anything after it. Settle
-   the idea in one sentence: whose it was, what happened to it, the one thing about it that a player would tell a friend.
-   ONE idea, told by one large figure or object that is part of how the thing is built: a head that is the guard, a beast
-   that bites the blade, a root grown around a shaft. A plain blade on a plain hilt with a special colour is the thing
-   everybody has. But it stays a weapon that is read in one second: the end that does the work takes half of the length
-   or more, is large, clear and nothing stands in front of it or is louder. Then draw with desk_design. We build large and make it small in the hand
-   later, so that there is room for detail: a sword, staff, axe or bow 100 to 125 model pixels long, a dagger 60 to 80, a
-   block 16, a creature in its true size.
-   - three to five outlines that really differ: another main object, another rhythm, another balance
-   - one thing to look at first, two or three others, each with air around it, and only then small things to find from near
-     (teeth, rivets, a nick, a patch sewn on). Six good ideas on one hilt are a heap: take out what nobody would miss
-   - something uneven that has a reason: a broken edge, something that hangs on one side only, one tooth missing
-   - three or four materials that stand apart at a glance (never brown beside brown, never two greys), and one rare bright
-     colour exactly where the story happens, large enough to be seen in an inventory slot
-   Redraw the best one: first clearer, then richer, with its second layer of form as shapes of their own, and take it. From then on it is your
-   picture. "High detail", "detailed", "epic" and the like mean every surface worked out, not more things on it.
-   Names a thing or a scene you do not know for certain? Say so in the design's idea and keep to what the words say.
-1. **Look.** desk_task, then desk_references. Look long. Then desk_plan: the main parts, and the full request that a
-   demanding customer would have written for this picture. This request decides the quality, so spend thought on it:
-   - each main part: its outline, its proportion to the whole, which way it bends, where it is widest, how deep it is
-   - what runs in curves (claws, hooks, horns, sabres), what is straight, what comes to a point, what has a sharp edge
-   - what makes this one itself: the two or three things a person would name
-   - materials with their colours, dark to light; where light falls; what glows; what would move
-   - how much detail: go by the picture, not by a number a tool suggests. A rich weapon is detail showpiece in bb_brief with
-     limits.cubes 400; 250 to 500 cubes and plates are right. Far more make the texture coarser. A plain object stays plain.
-   Something held is built 100 to 125 model pixels long, whatever a tool says about sizes (not when the target is plain Java:
-   there it has to fit into 48).
-   Where a tool or its guide says to ask or show the user: decide yourself, as a careful craftsman would.
-   A picture that lies aslant: count and name what you see after bb_reference has turned it upright, and send desk_plan again
-   if the first was wrong.
-2. **Shape.** First bb_project with the target that desk_task names, then bb_reference (it cuts the thing out and turns it
-   upright), bb_brief, then build part by part, the large forms first. Say each part with desk_progress. Calculate, do not
-   guess: desk_script brings helpers for what every model needs and hands their cubes straight to bb_build (always with
-   exact: true, they are smooth because they are not rounded). Put the outlines into the library, you need them for painting.
-   - **Blades** and whatever is flat and sharp: skins that lean, cut to the pixel, not piles of plates. Draw the lines of the
-     blade from the hilt to the tip: edge, ridge, back. sheet('edge', bone, edge, ridge, 0.12, [1.7, 1.5, 0.1]) is the ground
-     bevel, front and back; sheet('flat', bone, ridge, back, [1.7, 1.5, 0.1], [1, 0.9, 0.1]) the rest; holes: [bite, ..] for
-     broken places; then rim('spine', bone, back, 0.5, [2, 1.8, 0.2]) closes the back and a rim 0.4 wide the edge.
-   - **Round things along a line**: limb(name, bone, [[x, y, z], ..], [radius, .., 0]) for what grows and tapers (horn, root,
-     tentacle, tail, neck), smooth, without joints. tube(..) for grips and bars: a wrapped grip is 7 to 10 short tubes, each a
-     little aslant, thick and thin by turns. Very small claws: claw(name, bone, [[x, y, z, width], ..]).
-   - **Bodies** (skull, head, hammer, pommel): box(name, bone, centre, [w, h, d], { x, y }) for the core, then large leaning
-     slabs in front of it, slab(name, bone, [4 corners], thick, { centre }), for forehead, cheeks, jaw, brims, armour: few and
-     large, flush with each other, and only then the small ones. Deep holes show the dark core. What is turned or faceted
-     (ball, bell, crystal, ice, spike, tooth, icicle): solid(name, bone, a, b, [[along, radius], ..], { sides }).
-     facet(name, bone, corners, { centre }) is a thin skin with an edge cut to the pixel, for wings, fins, folds of cloth.
-     Every tooth, rivet, link and finger is a cube of its own, each a little different in length and lean.
-   - Rings and bars: ring(..), between(name, bone, a, b, width, depth). Outlines that are thick all over: cover(..).
-     plate(name, bone, outline, { z, holes }) for a coin, a feather, a rune, a torn cloth.
-   What makes a shape good:
-   - A smooth curve is a few long pieces, each turned a little more than the one before. Never a staircase of small unturned
-     cubes, never a row of finger joints. What bb_trace gives is a stair: not for these models.
-   - Everything is deep as well as wide. Guards, rings and heads wrap around, they are no pictures glued on a plate. From the
-     side it must be as worth looking at as from the front, and the back is finished too.
-   - The back is a back: the back of a head, of a hat, of a shield, neither a plain box nor the front once more.
-   - Thick against thin, large against small. Parts stand in each other, nothing floats (but splinters that are meant to).
-   A tool that asks for whole pixels, thicker cubes, fewer cubes or less depth there is wrong for these models.
-   Left and right are the model's own: what stands left in the picture is its right side, +x.
-   With replace: true every bone you name in bones is emptied first: name only those whose cubes you send.
-   With the target plain Java cubes turn by 22.5 and 45 degrees around one axis only: no sheet, plate, facet or tube then.
-   Bones: one for every main part, with plain names, because the user points at them later.
-   After every part desk_look from the front, the side and at an angle, and near with parts; now and then bb_match (picture and model side by
-   side). Repair the largest difference first. Then desk_submit shape, with the parts and their bones.
-3. **Texture.** When the shape stands the desk lays out one fine texture for all of it, 3 to 5 texture pixels to a model
-   pixel: no bb_uv, no bb_texture create. A shape that changes later gets its place by itself. Paint with desk_paint: your
-   function is asked for every pixel and knows where it lies on the model, so light, grain, cracks and edges run on over all
-   borders. One call for each material or part, with parts and close, and look after each. Colours first, as one table in
-   the library:
-   - each material a ramp of 6 to 8 colours from a cool, dark shadow to a warm, light edge: the hue moves with the light
-     (bone: #2b1f1c #54413a #86705a #b39a78 #d3c19b #e8dcbc), and neighbours in the ramp can be told apart. Materials that
-     touch differ in colour and in brightness. Nothing is plain grey, nothing is a ramp of one colour made darker
-   - base: ramp(lit(p) and the height on the part). Dark in nooks and under overhangs, bright at edges: depthIn(outline)(p)
-     below 0.5 is a lighter line, 0.5 to 1 a darker one, and an edge looks cut
-   - then what the material does, along the form: strands of rope that run aslant, grain along the wood, folds in cloth, cast
-     metal with a worn rim, patina in the nooks, rust in patches with a darker border, scales that grow smaller to the tip,
-     suckers on a tentacle. It has a reason where it is. Blotches or noise over everything are no material
-   - then what tells the story: a seam sewn up again, a nick, a row of stitches, wear where a hand rubs. And light: vein(..)
-     for cracks that glow, with dark along them and a shine on what is near
-   - the first thing to look at has the strongest contrast; the large quiet areas stay quiet
-   A head, a skull, a figure made of several plates is ONE thing under one light: no edge line around each plate, its light
-   and its cracks run on over all of them.
-   Small things are painted one by one too: every tooth, coin and rivet has a light side and a dark side.
-   Then bb_match and desk_look from all sides and from near, repair the weakest place, and desk_submit texture.
-4. **Movement.** Small and smooth, what fits the thing: fire flickers, chains swing, a jaw opens a little, splinters float,
-   light runs along a crack. Nothing that has no reason to move, but something a person sees within a few seconds.
-   Lightning, fire and smoke stay at the edges and never cover the body: bb_effect with one plane and calm, colours from
-   the picture, 8 frames at most (each is a whole texture). desk_look with moving shows it in several moments. For something that is held, bb_display with fit handheld, the grip, and size about 40 divided by
-   the length in model pixels (a great sword 50), so that what was built large sits in the hand as a weapon does; look at it
-   in first and third person, in the inventory and on the ground. Then desk_submit animation.
-
-After desk_submit end your turn. The next message says what a second pair of eyes found, or sends you on. Take what they
-found seriously and repair it properly, not by a token change; keep what is good.
-
-The desk saves by itself after every change. Do not save or export.
-"#;
 
 #[cfg(test)]
 mod tests {

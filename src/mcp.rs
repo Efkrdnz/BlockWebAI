@@ -1,6 +1,6 @@
 //! The AI's side. `blockwebai mcp`, started by Claude Code or Codex, passes each line on to the running program, and the
 //! program answers it here.
-use crate::{app::App, session::Session};
+use crate::{app::App, craft, session::Session};
 use axum::{Json, body::Bytes, http::StatusCode, response::{IntoResponse, Response}};
 use serde_json::{Value, json};
 use std::{env, sync::{Arc, LazyLock}};
@@ -53,7 +53,7 @@ static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
         }),
         json!({
             "name": "desk_script", "title": "Calculate, and build with the result", "annotations": writes("Calculate, and build with the result"),
-            "description": "Runs JavaScript: arithmetic only, no files, no network. The code is the body of a function and returns. With tool, what it returns are the arguments of that bb_ tool, called at once: { exact: true, cubes } for bb_build; an array makes several calls. Without tool you get the value. print(..) shows numbers.\nReady, points in model pixels, each returns a list of cubes:\nsheet(name, bone, lineA, lineB, za, zb, { parts, outline, holes }) ground face of a blade between two lines, front and back; za, zb half the thickness along each, a number or a list. rim(name, bone, points, width, depth) closes an edge. plate(name, bone, outline, { z, holes }) flat, cut to the pixel. facet(name, bone, corners, { thick, centre }) flat through points in space, outer side away from centre; thick: closed body. slab(name, bone, 4 corners, thick, { centre }) one rectangle. box(name, bone, centre, [w, h, d], { x, y }). solid(name, bone, a, b, [[along 0..1, radius], ..], { sides, flat, rough, seed }) faceted: spike [[0, 1.5], [1, 0]], crystal, ball, bell, stone. limb(name, bone, points, radii, { sides, parts }) the same along a curve: root, horn, tail. tube(name, bone, points, radius, { sides: 3 or 4, parts }). claw(name, bone, [[x, y, z, width], ..]). ring(name, bone, [x, y, z], radius, width, depth, { count, from, to }). between(name, bone, a, b, width, depth, { over, face }). cover(name, bone, outline, depth).\nAlso shrink(outline, d), spaced(points, n), smooth(points, parts), grid(middle, bottom, scale) from [column, row] of bb_reference to the model; model.cubes and model.bones, what stands there now ({ name, bone, from, size, pivot, rotation, inflate }); line(on, points, color, width), patch(on, points, color) for bb_paint.\nlibrary: your own definitions for all later scripts. Sending one replaces the whole earlier one.",
+            "description": craft::page("helpers.md").trim(),
             "inputSchema": { "type": "object", "additionalProperties": false, "properties": {
                 "code": { "type": "string", "description": "const cubes = outline.map(..); return { label: 'blade edge', cubes }" },
                 "tool": { "type": "string", "pattern": "^bb_", "description": "Which tool gets the result. Its own rules for arguments hold" },
@@ -62,7 +62,7 @@ static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
         }),
         json!({
             "name": "desk_paint", "title": "Paint a surface as one thing", "annotations": writes("Paint a surface as one thing"),
-            "description": "Paints like an artist who sees the whole blade and not its cubes. code is the body of a function that returns a painter: const steel = ramp('#12141f', .., '#c9d6e8'), edge = depthIn(blade), crack = path([[x, y], ..]); return (p) => crack(p).d < 0.4 ? { color: '#ffd27a', glow: true } : steel(lit(p) + (edge(p) < 1 ? 0.3 : 0)). It is asked for every visible pixel; light, grain and lines run on over all cubes by themselves. It answers '#rrggbb', 'clear' (see-through), null (stays) or { color, glow: true }.\np: x y z on the model, nx ny nz, light 0..1 (upper left front), deep 0..1 (in a nook between cubes), bone, bones, cube, face, u v (texture pixels from its corner), w h (its size in them), now [r, g, b, a], frame and phase 0..1 when the texture has frames (first bb_texture { action: 'animate', texture, frames: 6 }).\nReady: lit(p, { rough, size }); ramp(..colors)(0..1), 0 the first; mix(a, b, k); noise(p or [a, b, c], size, seed) 0..1; path(points, { curve })(p) gives { d, t, s, side, turn }; vein(points, { color, core, width, curve })(p, '#what lies under it') a crack that glows; depthIn(outline)(p); cells(size, { stretch, seed })(p) gives { id, rim } for crystal facets, dry earth, cobble; scales(long, wide)(s, across) gives { id, tip, rim }; hash; clamp; and all of desk_script with model.cubes, model.bones.\nThe texture is laid out already. light is about 0.2 below, 0.5 to 0.8 in front, 0.95 on top; lit(p) is light less deep * 0.45.",
+            "description": craft::page("painter.md").trim(),
             "inputSchema": { "type": "object", "required": ["code"], "additionalProperties": false, "properties": {
                 "code": { "type": "string" },
                 "parts": { "type": "array", "items": { "type": "string" }, "description": "Bones or cubes; a bone with all bones that hang on it, '=head' the bone head alone. Left out: everything" },
@@ -73,7 +73,7 @@ static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
         }),
         json!({
             "name": "desk_look", "title": "Look at the model", "annotations": { "title": "Look at the model", "readOnlyHint": true, "openWorldHint": false },
-            "description": "Shows the model as the second pair of eyes will see it: in the shape stage clay with shadows in nooks and a line at every edge, later the paint in the light of the game, with everything that glows. Use it instead of bb_look, often, and near: with parts the picture is filled by these parts.",
+            "description": "Shows the model as the second pair of eyes will see it: in the shape stage clay with shadows in nooks and a line at every edge, later the paint in the light of the game, with everything that glows. Use it often, and near: with parts the picture is filled by these parts.",
             "inputSchema": { "type": "object", "additionalProperties": false, "properties": {
                 "from": { "type": "array", "maxItems": 6, "items": { "anyOf": [{ "type": "string", "enum": ["front", "angle", "side", "back", "other_angle", "other_side", "back_angle"] }, { "type": "integer" }] }, "description": "Sides, or degrees around it: 0 is the front, 90 the side. Left out: front, angle, side" },
                 "pitch": { "type": "integer", "description": "Degrees from above, 10 if left out, negative from below" },
@@ -96,6 +96,57 @@ static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
 
 const VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
+/// Nothing for these in a large, freely turned model that the desk itself lays out, paints and saves.
+const SPARE: [&str; 20] = ["bb_brief", "bb_look", "bb_motion", "bb_filmstrip", "bb_uv", "bb_paint", "bb_skin", "bb_draw", "bb_trace", "bb_cast", "bb_palette", "bb_target", "bb_waive", "bb_export", "bb_measure", "bb_status", "bb_changes", "bb_compare", "bb_review", "bb_guide"];
+/// What a led AI is offered. The engine's full descriptions are as long as a short novel and would be read anew for every
+/// model, so it gets those it needs, in few words. The engine still understands everything that it always did.
+fn offered(all: &[Value], led: bool, grid: bool) -> Vec<Value> {
+    if !led { return DESK_TOOLS.iter().chain(all).cloned().collect() }
+    DESK_TOOLS.iter().cloned().chain(all.iter().filter(|tool| grid || !SPARE.contains(&tool["name"].as_str().unwrap_or(""))).map(|tool| {
+        let mut tool = tool.clone();
+        if !grid {
+            let own = match tool["name"].as_str().unwrap_or("") {
+                "bb_build" => "Builds bones and cubes in one undo step; desk_script sends it what its helpers return. { label, exact: true, bones: [{ name, parent }], cubes: [{ name, bone, from, size, rotation, pivot, inflate }], replace }. Absolute model pixels, y up, the front looks to -z. A bone's joint is found where it meets its parent, or give pivot. replace: true takes the place of cubes with the same bones: every bone named in bones is emptied first.",
+                "bb_texture" => "Here only { action: 'animate', texture, frames, frame_ticks }: gives the painted texture that many frames, all alike, for desk_paint to paint with phase. Few: each is a whole texture.",
+                _ => "",
+            };
+            if !own.is_empty() { tool["description"] = own.into() }
+            let fields: &[&str] = match tool["name"].as_str().unwrap_or("") {
+                "bb_build" => &["label", "bones", "cubes", "replace", "exact"],
+                "bb_animate" => &["name", "length", "loop", "update", "poses", "waves", "idle", "drag"],
+                "bb_effect" => &["label", "effects", "replace"],
+                "bb_texture" => &["action", "texture", "frames", "frametime", "order", "interpolate"],
+                _ => &[],
+            };
+            if !fields.is_empty() && let Some(all) = tool.pointer_mut("/inputSchema/properties").and_then(Value::as_object_mut) { all.retain(|name, _| fields.contains(&name.as_str())) }
+            if let Some(cube) = tool.pointer_mut("/inputSchema/properties/cubes/items/properties").and_then(Value::as_object_mut) { cube.retain(|name, _| !["on", "repeat"].contains(&name.as_str())) }
+        }
+        if let Some(schema) = tool.get_mut("inputSchema") { lean(schema, 0) }
+        tool
+    })).collect()
+}
+/// A schema without what explains itself or what the engine says anyway when it is wrong.
+fn lean(schema: &mut Value, deep: usize) {
+    match schema {
+        Value::Object(map) => {
+            for key in ["additionalProperties", "propertyNames", "minLength", "maxLength", "minimum", "maximum", "minItems", "maxItems", "default", "title", "$schema"] { if !map.get(key).is_some_and(|value| value.is_object() && key == "additionalProperties") { map.remove(key); } }
+            if map.remove("prefixItems").is_some() { map.insert("items".into(), json!({ "type": "number" })); }
+            if let Some(words) = map.get("description").and_then(Value::as_str).map(str::to_string) {
+                let most = if deep < 3 { 150 } else { 80 };
+                if words.chars().count() > most {
+                    let cut: String = words.chars().take(most).collect();
+                    let end = cut.rfind(". ").map(|at| at + 1).or_else(|| cut.rfind([',', ':', ';'])).or_else(|| cut.rfind(' ')).unwrap_or(cut.len());
+                    map.insert("description".into(), cut[..end].trim_end_matches([',', ':', ';']).into());
+                }
+            }
+            if let Some(Value::Object(fields)) = map.get_mut("properties") { for spare in ["project", "rev"] { fields.remove(spare); } }
+            for value in map.values_mut() { lean(value, deep + 1) }
+        }
+        Value::Array(all) => for value in all { lean(value, deep + 1) },
+        _ => {}
+    }
+}
+
 pub async fn answer(app: &App, session: &Arc<Session>, body: &Bytes) -> Response {
     let Ok(message) = serde_json::from_slice::<Value>(body) else { return StatusCode::BAD_REQUEST.into_response() };
     let (id, method) = (&message["id"], message["method"].as_str().unwrap_or(""));
@@ -105,12 +156,13 @@ pub async fn answer(app: &App, session: &Arc<Session>, body: &Bytes) -> Response
     let result = match method {
         "initialize" => {
             let wanted = params["protocolVersion"].as_str().filter(|version| VERSIONS.contains(version)).unwrap_or(VERSIONS[0]);
-            let mut words = format!("{INSTRUCTIONS}\n\n{}", app.tools["instructions"].as_str().unwrap_or(""));
+            let mut words = INSTRUCTIONS.to_string();
+            if !session.led() || session.on_grid() { words += &format!("\n\n{}", app.tools["instructions"].as_str().unwrap_or("")) }
             while words.len() > 4090 { words.pop(); }
             json!({ "protocolVersion": wanted, "capabilities": { "tools": {} }, "serverInfo": { "name": "blockbench", "title": "Blockbench", "version": env!("CARGO_PKG_VERSION") }, "instructions": words })
         }
         "ping" => json!({}),
-        "tools/list" => json!({ "tools": DESK_TOOLS.iter().chain(app.tools["tools"].as_array().unwrap()).collect::<Vec<_>>() }),
+        "tools/list" => json!({ "tools": offered(app.tools["tools"].as_array().unwrap(), session.led(), session.on_grid()).into_iter().filter(|tool| tool["name"] != "bb_mesh" || session.has_mesh()).collect::<Vec<_>>() }),
         "tools/call" => {
             let name = params["name"].as_str().unwrap_or("");
             let args = params.get("arguments").filter(|args| args.is_object()).cloned().unwrap_or(json!({}));
@@ -168,4 +220,17 @@ pub async fn proxy() {
     }
     drop(out);
     let _ = writer.await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Read before the first word of every model, so it is counted here.
+    #[test]
+    fn what_a_led_ai_reads_first_stays_small() {
+        let tools: Value = serde_json::from_slice(crate::web::file("tools.json").unwrap().1).unwrap();
+        let size = |led, grid| serde_json::to_string(&offered(tools["tools"].as_array().unwrap(), led, grid)).unwrap().len();
+        println!("all {}, led {}, on the grid {}", size(false, false), size(true, false), size(true, true));
+        assert!(size(true, false) < 50_000 && size(true, true) < size(false, false));
+    }
 }

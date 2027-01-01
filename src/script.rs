@@ -1,13 +1,9 @@
 //! A place for the AI to calculate. Curves, facets and rows of claws are arithmetic, and it has no shell here. JavaScript
 //! without files, network or clock: numbers go in, arguments for the engine's tools come out.
-use crate::util::Answer;
+use crate::{craft, util::Answer};
 use boa_engine::{Context, JsNativeError, JsResult, JsValue, NativeFunction, Source, js_string};
 use serde_json::Value;
 
-/// Curves, claws, rings and filled outlines: what every AI would else write anew for each model.
-const HELPERS: &str = include_str!("helpers.js");
-/// Noise, colour ramps, distance to lines and outlines, scales and cells: how a painter covers a whole blade at once.
-const PAINTER: &str = include_str!("painter.js");
 const LONGEST: usize = 60_000;
 pub fn fits(library: &str, code: &str) -> Answer<()> {
     if library.len() + code.len() > LONGEST { Err("That is too long: 60000 letters at most, library included.".into()) } else { Ok(()) }
@@ -23,7 +19,7 @@ pub fn run(library: &str, code: &str) -> Answer<(Option<Value>, String)> {
 }
 /// What stands before the code of a painter, which runs in the browser: see frame/brush.js.
 pub fn painter() -> String {
-    format!("{START}\n{HELPERS}\n{PAINTER}")
+    format!("{START}\n{}\n{}", craft::page("helpers.js"), craft::page("painter.js"))
 }
 #[cfg(test)]
 fn paint(library: &str, code: &str, texels: &Value) -> Answer<(Value, String)> {
@@ -40,8 +36,8 @@ fn calculate(library: &str, code: &str, texels: Option<&Value>) -> Answer<(Optio
         // Boa counts neither time nor memory: what grows without a loop is kept out.
         let no = NativeFunction::from_fn_ptr(|_, _, _| Err(JsNativeError::range().with_message("not available here").into()));
         context.register_global_callable(js_string!("eval"), 1, no)?;
-        context.eval(Source::from_bytes(HELPERS))?;
-        context.eval(Source::from_bytes(PAINTER))?;
+        context.eval(Source::from_bytes(&craft::page("helpers.js")))?;
+        context.eval(Source::from_bytes(&craft::page("painter.js")))?;
         let (before, after) = texels.map_or(Default::default(), |texels| ("__paint(".to_string(), format!(", {texels})")));
         // In a scope of its own, so that it may use the same names as the helpers.
         let value = context.eval(Source::from_bytes(&format!("(() => {{\n{library}\nreturn {before}(() => {{\n{code}\n}})(){after};\n}})()")))?;

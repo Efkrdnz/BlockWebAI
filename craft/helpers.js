@@ -257,6 +257,21 @@ function limb(name, bone, points, radius, { sides = 5, parts = 2, ...more } = {}
 	});
 	return __skin(name, bone, rings, line);
 }
+/**
+ * Something with a form of its own, from named points and the faces between them: { brow: [2, 9, -4], .. }, [['brow', 'cheek', 'jaw'], ..].
+ * mirror: every face also on the other side (x becomes -x), except those that lie across the middle already.
+ */
+function mesh(name, bone, points, faces, { mirror = false, centre, grow = 0.06, thick = 0 } = {}) {
+	const all = Object.values(points), heart = centre ?? [0, 1, 2].map((k) => (k || !mirror ? all.reduce((sum, p) => sum + p[k], 0) / all.length : 0)), out = [];
+	faces.forEach((face, i) => {
+		const corners = face.map((point) => { if (Array.isArray(point)) return point; if (!points[point]) throw new Error(`There is no point called ${point}.`); return points[point]; });
+		out.push(...facet(`${name}_${i + 1}`, bone, corners, { centre: heart, grow, thick }));
+		if (!mirror) return;
+		const other = corners.map(([x, y, z]) => [-x, y, z]), same = other.every((a) => corners.some((b) => V.len(V.sub(a, b)) < 0.01));
+		if (!same) out.push(...facet(`${name}_${i + 1}m`, bone, other, { centre: [-heart[0], heart[1], heart[2]], grow, thick }));
+	});
+	return out;
+}
 /** One solid rectangle laid on four corners in space, thick inwards: bone, armour, planks, brims. Corners that taper: facet with thick. */
 function slab(name, bone, corners, thick = 1, { centre = [0, 0, 0] } = {}) {
 	const o = [0, 1, 2].map((k) => corners.reduce((sum, v) => sum + v[k], 0) / corners.length), x = V.unit(V.sub(V.add(corners[1], corners[2]), V.add(corners[0], corners[3])));

@@ -1,6 +1,6 @@
 //! Leads every model from its picture to the end without anybody pressing anything: starts what has room, lets a second
 //! pair of eyes look at each stage, sends back what is weak, and goes on where it was after a break.
-use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, lang, session::{PAPER, Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
+use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, craft, lang, session::{PAPER, Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
 use serde_json::{Value, json};
 use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::Duration};
 use tokio::time::{sleep, timeout};
@@ -136,6 +136,7 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
     loop {
         let talk_before = session.job(|job| job.talk.clone()).map_err(End::Problem)?;
         let mut talk = Talk::start(&session.app, Some(session), &talk_before)?;
+        if talk_before.is_empty() { session.unread_pages() }
         let mut next = opening(session, !talk_before.is_empty());
         let mut idle = 0;
         loop {
@@ -223,7 +224,7 @@ unseen: what they point at that cannot be known from these words, in their own w
 /// The first message of a conversation, or the one with which it goes on after a break.
 fn opening(session: &Session, again: bool) -> String {
     let (stage, finished, changes) = session.work(|work| (work.stage.clone(), work.job.finished, work.job.changes.iter().map(|change| format!("- {}", change.wish)).collect::<Vec<_>>().join("\n"))).unwrap_or_default();
-    if finished { return format!("The model in Blockbench is finished, and the user wants it changed:\n{changes}\nRead desk_task, look at the model (bb_context, bb_look), change exactly this so that the user sees it at first glance, and keep everything else as it is, texture and movement included. A little thicker or thinner: bb_edit with inflate, which keeps the paint (size would stretch it). Clearly thicker, longer or smoother: work out the part's cubes anew in desk_script from model.cubes, with tips as sharp and curves as smooth as before, set box_uv false for them, pack, and paint that part again, cleaner than it was if it was speckled. Move neighbours of the same part a little where they would run into each other. Then desk_submit with stage change.") }
+    if finished { return format!("The model in Blockbench is finished, and the user wants it changed:\n{changes}\nRead desk_task, look at the model (bb_context, desk_look), change exactly this so that the user sees it at first glance, and keep everything else as it is, texture and movement included. A little thicker or thinner: bb_edit with inflate, which keeps the paint (size would stretch it). Clearly thicker, longer or smoother: work out the part's cubes anew in desk_script from model.cubes, with tips as sharp and curves as smooth as before, and paint that part again, cleaner than it was if it was speckled. Move neighbours of the same part a little where they would run into each other. Then desk_submit with stage change.") }
     if !changes.is_empty() { return format!("The user has looked at the {stage} and wants it changed:\n{changes}\nChange this, keep the rest, and hand the {stage} in again.") }
     if again { return format!("Go on where you were: the {stage}. desk_task says where everything stands, bb_context what is in Blockbench.") }
     ai::START.into()
@@ -324,7 +325,7 @@ async fn judge(session: &Arc<Session>, handed_in: &Submission, before: &[Value])
         session.app.attention(session, "asking");
         return Ok(None);
     }
-    Ok(Some(format!("The {stage} stands. Go on with the {next}.{laid}")))
+    Ok(Some(format!("The {stage} stands. Go on with the {next}.{laid}{}", session.stage_page(false))))
 }
 
 /// The second pair of eyes: a fresh conversation that has never seen how the model came about, only what came of it.
@@ -413,24 +414,17 @@ async fn glance(session: &Session, png: &[u8], question: impl FnOnce(&str) -> St
 fn advice(answer: &Value) -> Option<String> {
     Some(answer["improve"].as_array()?.iter().filter_map(Value::as_str).take(6).map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))
 }
-const TASTE: &str = "What makes such a piece worth paying for, in this order:
-1. Read in one second, also as a black outline and in the slot: it is plainly what was asked for, and plainly a thing one fights, works or plays with. The end that does the work (blade, head, bow) is large, clear and unobstructed; nothing beside it is louder.
-2. One idea that a player would tell a friend, told by one large figure or object that is part of how the thing is built, not laid on top of it.
-3. Order: one thing to look at first, two or three others after it, each with air around it, then small things to find from near. What could be left out without loss is clutter and counts against it, however well made it is.
-4. Colours: three or four materials that stand apart at a glance, two that touch are never alike; one rare bright accent exactly where the story happens, large enough to be seen in the slot.
-5. Something uneven that has a reason; the back thought through like the front.
-Against it count: an outline like a hundred others, a plain blade on a plain hilt, a heap of good ideas that compete, parts that hide each other, brown beside brown, everything evenly spaced, thin sticks with a blob at the end, empty areas that look unfinished.";
 /// Which of several ideas somebody would pick who sees them for the first time, and what would make it better.
 pub async fn choose(session: &Session, sheet: &[u8], names: &[String]) -> Option<String> {
     let answer = glance(session, sheet, |wish| format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{wish}".
 Above are designs for it, from left to right: {}. Each in colour, as a black outline, and as it would look in an inventory slot (small, and enlarged). They are flat sketches: judge the design, not the drawing.
 
-{TASTE}
+{}
 
 Pick the one you would recognise and want at first sight. Then say how to make it clearly better: what to leave out or make smaller, what to make larger, the one thing to look at first, air between the parts, and only then what is missing in detail, in colour and in contrast.
 
 Answer with nothing but this JSON:
-{{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., five at most"]}}"#, names.join(", "))).await?;
+{{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., five at most"]}}"#, names.join(", "), craft::page("taste.md").trim())).await?;
     Some(format!("A second pair of eyes, which sees them for the first time, would take {}: {}\nWhat would make it better:\n{}", answer["best"].as_str()?, answer["why"].as_str().unwrap_or(""), advice(&answer)?))
 }
 /// The one that was chosen, drawn again: is it ready to be built?
@@ -438,12 +432,12 @@ pub async fn better(session: &Session, drawing: &[u8]) -> Option<String> {
     let answer = glance(session, drawing, |wish| format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{wish}".
 Above is the design for it: in colour, as a black outline, and as it would look in an inventory slot. It is a flat sketch from which the modeller builds: judge the design, not the drawing.
 
-{TASTE}
+{}
 
 Is this ready to be built, or what would still make it clearly better? Name only what matters, with sizes or proportions.
 
 Answer with nothing but this JSON:
-{{"ready": true or false, "improve": ["..., four at most, empty when it is ready"]}}"#)).await?;
+{{"ready": true or false, "improve": ["..., four at most, empty when it is ready"]}}"#, craft::page("taste.md").trim())).await?;
     Some(if answer["ready"] == true { "A second pair of eyes finds it ready to be built.".into() } else { format!("A second pair of eyes would still change:\n{}", advice(&answer)?) })
 }
 /// Six moments of how it moves. Not evenly spread: a texture that repeats each second would look frozen.

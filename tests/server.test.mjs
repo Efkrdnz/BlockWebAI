@@ -281,7 +281,7 @@ test('three pictures become three models, two at a time, without another word', 
 	const news = me.news.filter(({ event }) => event === 'attention').map(({ data }) => data.what);
 	assert.deepEqual(news, ['finished', 'finished', 'finished']);
 	const folder = join(home, 'desks', ids[0].slice(0, -2), 'session-A');
-	for (const file of ['CLAUDE.md', 'AGENTS.md']) assert.match(readFileSync(join(folder, file), 'utf8'), /# Modelling desk[^]*desk_submit[^]*# How to model[^]*bb_guide[^]*bb_paint/, file);
+	for (const file of ['CLAUDE.md', 'AGENTS.md']) assert.match(readFileSync(join(folder, file), 'utf8'), /# Modelling desk[^]*desk_task[^]*desk_submit/, file);
 });
 
 test('a finished model is changed by a click, and goes back', { skip: windows || RUN.length > 0 }, async () => {
@@ -492,7 +492,7 @@ test("only the model's own AI gets in, and it keeps to the order", { skip: windo
 	const { result: hello } = await ai.ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
 	assert.match(hello.instructions, /desk_task/);
 	const { result: { tools } } = await ai.ask('tools/list');
-	for (const name of ['desk_task', 'desk_references', 'desk_plan', 'desk_progress', 'desk_submit', 'bb_build', 'bb_look']) assert.ok(tools.some((tool) => tool.name === name), name);
+	for (const name of ['desk_task', 'desk_references', 'desk_plan', 'desk_progress', 'desk_submit', 'desk_look', 'bb_build']) assert.ok(tools.some((tool) => tool.name === name), name);
 	assert.equal((await ai.ask('no/such')).error.code, -32601);
 	const early = await ai.tool('bb_paint', { label: 'x' });
 	assert.ok(early.bad && /texture stage/.test(early.text));

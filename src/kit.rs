@@ -72,10 +72,12 @@ impl Session {
         // A finished one is changed from the version that the user looks at; an unfinished one goes on from the last draft.
         if let Some(Some(kept)) = kept && (self.job(|job| job.finished).unwrap_or(false) || !files.contains_key("weapon.py")) { files.extend(kept) }
         *self.files.lock().unwrap() = files;
+        self.finished_with.lock().unwrap().clear();
     }
     pub fn by_file(&self) -> bool { self.filed.load(SeqCst) }
     fn put_file(&self, name: &str, text: &str) {
         self.files.lock().unwrap().insert(name.into(), text.into());
+        self.finished_with.lock().unwrap().clear();
         let path = self.place_of(name);
         if let Some(folder) = path.parent() { let _ = fs::create_dir_all(folder); }
         if let Err(problem) = fs::write(&path, text) { eprintln!("[desk] {problem}") }
@@ -192,6 +194,9 @@ impl Session {
     }
     /// The finished weapon: where it lies in the hand, in the slot and on the ground, and a look at it there.
     pub async fn finish(&self) -> Answer<Vec<Value>> {
+        // Handed in again as it was: nothing to do twice.
+        let files = hash(json!(*self.files.lock().unwrap()).to_string());
+        if *self.finished_with.lock().unwrap() == files { return Ok(vec![]) }
         self.busy_with("bb_export", "");
         let result = async {
             let done = self.python("", false, true).await?;
@@ -200,6 +205,7 @@ impl Session {
             self.take_in(done["model"].as_str().unwrap_or(""), "@step.bb_display").await?;
             let pictures: Vec<Value> = done["pictures"].as_array().into_iter().flatten().filter_map(|url| crate::session::shown_url(url.as_str()?)).collect();
             *self.in_game.lock().unwrap() = pictures.first().cloned();
+            *self.finished_with.lock().unwrap() = files;
             Ok([words(said)].into_iter().chain(pictures).collect())
         }.await;
         self.busy_with("", "");

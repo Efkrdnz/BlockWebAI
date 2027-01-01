@@ -99,6 +99,8 @@ pub struct Session {
     pub files: Mutex<std::collections::BTreeMap<String, String>>,
     /// The finished weapon in the slot and in the hand.
     pub in_game: Mutex<Option<Value>>,
+    /// The files as they were when it was last finished.
+    pub finished_with: Mutex<String>,
     /// Folders the engine may read and write now.
     roots: Mutex<Vec<PathBuf>>,
 }
@@ -147,7 +149,7 @@ impl Session {
             app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
             host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
-            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), given: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), filed: AtomicBool::new(false), files: Mutex::default(), in_game: Mutex::default(), roots: Mutex::default(),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), given: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), filed: AtomicBool::new(false), files: Mutex::default(), in_game: Mutex::default(), finished_with: Mutex::default(), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)

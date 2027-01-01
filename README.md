@@ -7,6 +7,7 @@ Drop pictures, get Minecraft models. Each picture becomes its own model: shaped,
 ## What it does
 
 - **Several at once.** Drop ten pictures: two are made at the same time (more if you want), the rest wait in line. A sprite, a 3D file or a sentence works too.
+- **A few words are enough.** Without a picture the AI first draws several designs, picks the strongest and builds that one. Ask for several things at once and each becomes its own model. If it needs to see something it can't look up, it asks you for a picture.
 - **It checks itself.** After every step a second pair of eyes lays the model beside your picture and sends it back if something is off. *Quick* leaves that out.
 - **You fix by clicking.** Click a part, pick *Thinner*, *Longer*, *Smoother*, a colour or *Not like the picture*. You see the old and the new one side by side and keep the one you like. Every version stays.
 - **It fits your mod.** Item, block, entity or armor, for GeckoLib 4 or plain Java, 1.20.1 or 1.21.1, and items for NeoForge 1.21.4 without any other mod. *Save for my mod* writes the files into the right places of your project, or gives you a zip.
@@ -26,7 +27,7 @@ An item for NeoForge 1.21.4 needs no other mod either and keeps everything: move
 
 ## Start
 
-You need [Claude Code](https://code.claude.com/docs/en/setup), signed in with your own account. It runs in the background with your plan. This program never sees or stores your sign-in details. If something is missing, too old, not signed in or at its limit, the page says so and what to do.
+You need [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli), signed in with your own account. It runs in the background with your plan. With both, you choose in the settings who builds. This program never sees or stores your sign-in details. If something is missing, too old, not signed in or at its limit, the page says so and what to do.
 
 Open the program. It opens in an app window if you have Edge or Chrome, and in your browser otherwise. Keep that window open while models are made: Blockbench runs in it. You can cover it with other windows. Close it and the work waits until you open it again.
 

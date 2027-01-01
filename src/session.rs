@@ -386,7 +386,7 @@ impl Session {
         if self.running.load(SeqCst) { return }
         {
             let mut history = self.history.lock().unwrap();
-            let Some(last) = history.entries.last_mut().filter(|last| last.by == "user" && last.title.is_empty()) else { return };
+            let Some(last) = history.entries.last_mut().filter(|last| (last.by == "user" || last.by == "ai") && last.title.is_empty()) else { return };
             (last.title, last.keep) = ("@title.hand".into(), true);
             let _ = history.save();
         }

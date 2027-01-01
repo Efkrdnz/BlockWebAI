@@ -3,7 +3,7 @@
 ## Parts
 
 ```
-Claude Code, one per model ── blockwebai mcp ──┐
+Claude Code or Codex ───────── blockwebai mcp ──┐
                                                ▼
 phone, tablet ───────────────────────► blockwebai (Rust) ◄──── browser window
 Claude Code, for a second look ───────► the line of models,  ├─ interface (ui/)
@@ -11,15 +11,16 @@ Claude Code, for a second look ───────► the line of models,  ├
                                         pairing              └─ one more for each model being made
 ```
 
-- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` the conversation with Claude Code, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `film.rs` the video of how a model is built, `mp4.rs` the file it becomes, `mac.rs` what is different on a Mac.
-- `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP. `film/` is the same page when it films.
+- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` and `codex.rs` the conversation with the AI, `design.rs` the designs it draws first, `craft.rs` what it is told about modelling, `plain.rs` items without another mod, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `film.rs` the video of how a model is built, `mp4.rs` the file it becomes, `mac.rs` what is different on a Mac.
+- `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `skin.js` gives every face its place in one fine texture and cuts outlines, `paint.js` and `brush.js` ask the AI's painter for every pixel, `glow.js` shows what shines, `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP. `film/` is the same page when it films.
 - `ui/`: the interface, plain JavaScript without a framework.
+- `craft/`: how a good model is made, one short page for each stage. Replaceable: a file of the same name in the folder `craft` beside the models wins.
 - `lang/`: every text that a person reads, one file per language.
 - `tools/build.mjs`: builds the web version of Blockbench and the engine from source into `dist/`. `build.rs` puts that into the program. `tools/mac.mjs` packs the Mac app.
 
 ## From picture to model
 
-1. The line: as many models are made at a time as the settings say. Each gets a Blockbench and a conversation with Claude Code of its own, started without any tools but the ones of this program.
+1. The line: as many models are made at a time as the settings say. Each gets a Blockbench and a conversation with the AI of its own, started without any tools but the ones of this program. Before that one look settles what is wanted: several things become several models, and the kind decides which pages and tools the builder gets.
 2. The AI looks at the picture and writes the request a demanding customer would have written: parts, proportions, materials, what moves. Then it builds the shape, paints and animates.
 3. It hands in each stage. A stage is refused before anybody looks if the model was not laid beside the picture since its last change. Then a fresh Claude, which has not seen how the model came about, gets the picture, both laid over each other, the model from four sides, six close-ups and, at the end, moments of its movement. What it finds goes back as a list, up to three times for shape and texture and twice for the rest.
 4. A change works the same way: the click becomes a sentence with the names of the bones, the second look compares before and after, and the user picks one.
@@ -58,7 +59,9 @@ One video is made at a time. The order is kept with the version of the model, so
 
 **Motion plays without the animation screen.** Blockbench itself computes the pose, so you see the motion that gets exported. Other devices receive it as 12 pictures a second.
 
-**The modelling guide is in the folder of the model.** The engine's `SKILL.md` is taken in at build time and written into `CLAUDE.md` and `AGENTS.md`. The user's own settings are left alone.
+**The AI reads little before it starts.** `CLAUDE.md` and `AGENTS.md` in the folder of a model hold a few lines. The page for a stage comes with the answer that opens it, and tools that large items don't need are not offered. That is about a third of the text that used to be read at the start. Models on the game's own grid also get the engine's `SKILL.md`. The user's own settings are left alone.
+
+**Large items are built large.** About 110 units long, with 3 to 6 texture pixels to a unit, every face with its own place in the texture. The density is kept in the model, and paint moves along when a part is copied, stretched or added.
 
 **English first, other languages by choice.** The language is one setting for the program and all its devices, and it changes in place, without a reload. What the program writes to disk about a step is a key such as `@step.bb_build`, so old history changes language too. The AI always gets its instructions in English and answers in the language the user writes in. To add a language, copy `lang/en.json`, translate it and add it to `ui/lang.js` and `src/lang.rs`. A test names every text that is missing or unused.
 
@@ -74,7 +77,7 @@ One video is made at a time. The order is kept with the version of the model, so
 - Every request is checked for its host name and the page it came from. A foreign site can't get in, even if it points its name here.
 - The computer's own window comes in with a key that works once, other devices with a six digit code: three minutes, five tries, one device. Only hashes of the cookies are on disk.
 - Every AI has its own key, which opens only its own model. The engine reaches only the folder of that model, its pictures and, while saving, your mod.
-- Claude Code is started unchanged with the user's own sign-in, and gets no tools of its own while it builds: no shell, no files, no web. In the expert view it opens in its own terminal.
+- The AI's program is started unchanged with the user's own sign-in, and gets no tools of its own while it builds: no shell, no files, no web. In the expert view it opens in its own terminal.
 
 ## Measurements
 

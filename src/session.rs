@@ -512,7 +512,7 @@ impl Session {
             "desk_progress" => return self.progress(&args),
             "desk_script" => return Box::pin(self.script(&args)).await,
             "desk_design" => return self.design(&args).await.unwrap_or_else(|problem| text(problem, true)),
-            "desk_paint" => {}
+            "desk_paint" | "desk_look" => {}
             "desk_submit" => return self.submit(&args).await.unwrap_or_else(|problem| text(problem, true)),
             _ => {}
         }
@@ -527,6 +527,8 @@ impl Session {
         // Right after the start, or when the page was loaded again: the new one is asked for a new Blockbench.
         let _ = timeout(Duration::from_secs(60), self.ready()).await;
         if name == "desk_paint" { return self.paint(&args).await }
+        if name == "desk_look" { return self.glimpse(&args).await.unwrap_or_else(|problem| text(problem, true)) }
+        if name == "bb_brief" && number(&args["limits"], "cubes") > 400 { args["limits"]["cubes"] = 400.into() }
         let Some(frame) = self.frame() else { return text("Blockbench is not open. It runs in the BlockWebAI window, which was closed. End your turn.", true) };
         let label = args["label"].as_str().map(str::to_string);
         let (java, shaping) = self.work(|work| (work.job.made.java(), work.stage == "shape" && !work.job.finished)).unwrap_or((true, false));
@@ -534,7 +536,6 @@ impl Session {
         let mut cuts = serde_json::Map::new();
         if name == "bb_build" { for cube in args["cubes"].as_array_mut().into_iter().flatten() { if let Some(clip) = cube.as_object_mut().and_then(|cube| cube.remove("clip")) { cuts.insert(cube["name"].as_str().unwrap_or("").into(), clip); } } }
         if !cuts.is_empty() && java { return text("plate and sheet are cut out of flat pieces that lean freely, and plain Java turns cubes by 22.5 and 45 degrees around one axis only. Build this one from boxes.", true) }
-        if name == "bb_look" && args["show"] == "clay" && self.act("cut", json!([])).await.is_ok_and(|cut| cut == true) { if let Some(args) = args.as_object_mut() { args.remove("show"); } }
         if !java && !shaping && (name == "bb_uv" || name == "bb_texture" && args["action"] == "create") && let Ok(skin) = self.act("unwrap", json!([{}])).await && (!skin.is_null() || self.act("facts", json!([])).await.is_ok_and(|facts| number(&facts, "textures") > 0)) {
             return text("The texture is laid out already, every face with a place of its own, and new cubes get theirs by themselves. Paint with desk_paint.", false);
         }
@@ -555,6 +556,7 @@ impl Session {
                 if ["bb_paint", "bb_skin"].contains(&name) { let _ = self.act("trim", json!([])).await; }
             }
             if let Ok(result) = &mut result { for part in result["content"].as_array_mut().into_iter().flatten() { if let Some(said) = part["text"].as_str().map(quieter) { part["text"] = said.into() } } }
+            if !shaping && name != "bb_bones" && let Ok(result) = &mut result && let Some(content) = result["content"].as_array_mut() { content.extend(self.blank().await.map(words)) }
         }
         self.live.lock().unwrap().tool = None;
         // Notes, ramps and the hand it lies in change nothing that the picture shows.
@@ -795,11 +797,29 @@ impl Session {
         self.matched.store(false, SeqCst);
         self.soil("ai", if label.is_empty() { "@step.bb_paint".to_string() } else { label.into() });
         let mut content = vec![words(format!("{}{} pixels painted in {} colours{}. Below: front, at an angle, back{}. Look for a pattern that breaks off at the border of a cube, for grain without meaning and for parts that run into each other.", if printed.is_empty() { String::new() } else { format!("{printed}\n") }, number(&value, "painted"), number(&value, "colours"), match number(&value, "shines") { 0 => String::new(), n => format!(", {n} of them glow") }, if args["close"].is_string() { ", and that part from near" } else { "" }))];
-        let pictures = self.act("render", json!([{ "yaws": [0, 35, 180], "pitch": 10, "size": 760, "type": "image/webp" }])).await.unwrap_or_default();
+        let pictures = self.act("render", json!([{ "yaws": [0, 35, 180], "pitch": 10, "size": 760, "type": "image/webp", "paper": PAPER }])).await.unwrap_or_default();
         content.extend(pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?)));
         if let Some(part) = args["close"].as_str() {
-            match self.tool("bb_look", json!({ "focus": [part], "views": ["front", "front_left"] })).await { Ok(result) => content.extend(result["content"].as_array().into_iter().flatten().filter(|part| part["type"] == "image").cloned()), Err(problem) => content.push(words(problem)) }
+            match self.act("render", json!([{ "yaws": [0, 40], "pitch": 14, "size": 900, "type": "image/webp", "paper": PAPER, "parts": [part] }])).await { Ok(pictures) => content.extend(pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?))), Err(problem) => content.push(words(problem)) }
         }
+        content.extend(self.blank().await.map(words));
+        Ok(json!({ "content": content }))
+    }
+    /// Parts that still have the colour of nothing.
+    async fn blank(&self) -> Option<String> {
+        let names = self.act("unpainted", json!([])).await.ok()?;
+        let names: Vec<&str> = names.as_array()?.iter().filter_map(Value::as_str).collect();
+        (!names.is_empty()).then(|| format!("Without paint yet, {} in all: {}{}", names.len(), names.iter().take(25).copied().collect::<Vec<_>>().join(", "), if names.len() > 25 { ", .." } else { "" }))
+    }
+    /// The pictures that the second pair of eyes gets, whenever the AI wants them.
+    async fn glimpse(&self, args: &Value) -> Answer {
+        let yaws: Vec<i64> = args["from"].as_array().into_iter().flatten().filter_map(|from| from.as_i64().or_else(|| Some(match from.as_str()? { "front" => 0, "angle" => 40, "side" => 90, "back" => 180, "other_angle" => -40, "other_side" => -90, "back_angle" => 220, _ => return None }))).take(6).collect();
+        let yaws = if yaws.is_empty() { vec![0, 40, 90] } else { yaws };
+        let parts = args["parts"].as_array().cloned().unwrap_or_default();
+        let pictures = self.act("render", json!([{ "yaws": yaws, "pitch": args["pitch"].as_i64().unwrap_or(10).clamp(-85, 85), "size": if yaws.len() < 3 { 1200 } else { 900 }, "type": "image/webp", "paper": PAPER, "parts": parts }])).await?;
+        let mut content: Vec<Value> = pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?)).collect();
+        if content.is_empty() { return Err("There is nothing to see yet.".into()) }
+        if args["moving"] == true { content.extend(crate::run::moments(self).await) }
         Ok(json!({ "content": content }))
     }
     async fn submit(&self, args: &Value) -> Answer {
@@ -812,7 +832,7 @@ impl Session {
         if number(&facts, "cubes") == 0 { return Err("There is no model in Blockbench yet.".into()) }
         // Whoever has a picture looks at both side by side first. Twice is enough: a thing seen at an angle may not fit it.
         let picture = self.desk(|desk| desk.data.refs.iter().any(|item| item.kind != "model"))?;
-        if picture && stage == "shape" && !self.matched.load(SeqCst) && self.refused.fetch_add(1, SeqCst) < 2 {
+        if picture && stage == "shape" && !self.matched.load(SeqCst) && !self.shown_to_itself.lock().unwrap().contains("shape") && self.refused.fetch_add(1, SeqCst) < 2 {
             return Err("Not yet: the model has changed since you last laid it beside the picture. Call bb_match (bb_reference first if you have not), look at both, and repair every difference that a person would notice, large ones first: width, length, direction of each part, missing hooks and points. Look also at how the outline is made: no steps where the picture is smooth, nothing loose. Then hand it in.".into());
         }
         // The first time it sees what the second pair of eyes will see, and has the chance to be quicker.
@@ -822,7 +842,7 @@ impl Session {
             content.extend(crate::run::sights(self).await);
             return Ok(json!({ "content": content }));
         }
-        if stage == "texture" && number(&facts, "textures") == 0 { return Err("Nothing is painted yet: bb_uv pack, bb_texture create, then desk_paint.".into()) }
+        if stage == "texture" && number(&facts, "textures") == 0 { return Err("Nothing is painted yet: that is what desk_paint is for.".into()) }
         if stage == "shape" || stage == "change" { self.part_planes().await }
         let parts = parts_in(&args["parts"]);
         self.refused.store(0, SeqCst);
@@ -936,7 +956,7 @@ fn shown_url(url: &str) -> Option<Value> {
 /// What the engine says about a model, without the remarks that do not hold for finely built ones: thin and turned cubes are
 /// what these are made of, the texture is laid out here, and faces in one plane are parted when the form is handed in.
 fn quieter(said: &str) -> String {
-    const NOISE: [&str; 9] = ["geo.subpixel", "geo.budget", "geo.odd_angle", "geo.zfight", "uv.", "tex.density", "tex.unpainted", "flat.edge_on", "geo.thick"];
+    const NOISE: [&str; 11] = ["geo.subpixel", "geo.budget", "geo.odd_angle", "geo.zfight", "uv.", "tex.density", "tex.unpainted", "tex.colors", "flat.edge_on", "geo.thick", "geo.flat_body"];
     let mut lines: Vec<&str> = said.lines().filter(|line| {
         let line = line.trim_start();
         !["[tell] ", "[note] "].iter().filter_map(|mark| line.strip_prefix(mark)).any(|rest| NOISE.iter().any(|noise| rest.starts_with(noise))) && !line.starts_with("Fixed: ")
@@ -1008,6 +1028,8 @@ see(await tools.mcp__blockbench__bb_look({}));
 - Take the time it needs. A rich weapon is 150 to 400 cubes and dozens of calls. Ten boxes with a colour are not a result.
 
 "#;
+/// What pictures lie on: both snow and coal stand out from it.
+pub const PAPER: &str = "#565c66";
 const GUIDE: &str = r#"# Modelling desk
 
 You turn a picture or a few words into a finished Minecraft model, alone. The user has given it to you and does something
@@ -1040,7 +1062,7 @@ never the one you hand in.
    - what makes this one itself: the two or three things a person would name
    - materials with their colours, dark to light; where light falls; what glows; what would move
    - how much detail: go by the picture, not by a number a tool suggests. A rich weapon is detail showpiece in bb_brief with
-     limits.cubes up to 500 and 200 to 450 cubes. A plain object stays plain.
+     limits.cubes 400; 200 to 480 cubes are right. A plain object stays plain.
    Something held is built 100 to 125 model pixels long, whatever a tool says about sizes (not when the target is plain Java:
    there it has to fit into 48).
    Where a tool or its guide says to ask or show the user: decide yourself, as a careful craftsman would.
@@ -1057,8 +1079,11 @@ never the one you hand in.
    - **Round things along a line** (grip, neck, horn, tentacle, root): tube(name, bone, [[x, y, z], ..], [radius, ..]). A
      wrapped grip is 7 to 10 short tubes, each a little aslant, thick and thin by turns. Claws, tails, small horns:
      claw(name, bone, [[x, y, z, width], ..]), with width 0.35 at the end, that is a point.
-   - **Bodies** (skull, head, hammer, pommel): box(name, bone, centre, [w, h, d], { x, y }) for the core, then leaning boxes
-     and facet(name, bone, corners, { thick }) in front of it for cheeks, brows, brims, armour; deep holes show the dark core.
+   - **Bodies** (skull, head, hammer, pommel): box(name, bone, centre, [w, h, d], { x, y }) for the core, then large leaning
+     slabs in front of it, slab(name, bone, [4 corners], thick, { centre }), for forehead, cheeks, jaw, brims, armour: few and
+     large, flush with each other, and only then the small ones. Deep holes show the dark core. What is turned or faceted
+     (ball, bell, crystal, ice, spike, tooth, icicle): solid(name, bone, a, b, [[along, radius], ..], { sides }).
+     facet(name, bone, corners, { centre }) is a thin skin with an edge cut to the pixel, for wings, fins, folds of cloth.
      Every tooth, rivet, link and finger is a cube of its own, each a little different in length and lean.
    - Rings and bars: ring(..), between(name, bone, a, b, width, depth). Outlines that are thick all over: cover(..).
      plate(name, bone, outline, { z, holes }) for a coin, a feather, a rune, a torn cloth.
@@ -1072,7 +1097,7 @@ never the one you hand in.
    Left and right are the model's own: what stands left in the picture is its right side, +x.
    With the target plain Java cubes turn by 22.5 and 45 degrees around one axis only: no sheet, plate, facet or tube then.
    Bones: one for every main part, with plain names, because the user points at them later.
-   After every part bb_look from the front, the side and at an angle, and now and then bb_match (picture and model side by
+   After every part desk_look from the front, the side and at an angle, and near with parts; now and then bb_match (picture and model side by
    side). Repair the largest difference first. Then desk_submit shape, with the parts and their bones.
 3. **Texture.** When the shape stands the desk lays out one fine texture for all of it, 3 to 5 texture pixels to a model
    pixel: no bb_uv, no bb_texture create. A shape that changes later gets its place by itself. Paint with desk_paint: your
@@ -1091,11 +1116,11 @@ never the one you hand in.
      for cracks that glow, with dark along them and a shine on what is near
    - the first thing to look at has the strongest contrast; the large quiet areas stay quiet
    Small things are painted one by one too: every tooth, coin and rivet has a light side and a dark side.
-   Then bb_match and bb_look from all sides and from near, repair the weakest place, and desk_submit texture.
+   Then bb_match and desk_look from all sides and from near, repair the weakest place, and desk_submit texture.
 4. **Movement.** Small and smooth, what fits the thing: fire flickers, chains swing, a jaw opens a little, splinters float,
    light runs along a crack. Nothing that has no reason to move, but something a person sees within a few seconds.
    Lightning, fire and smoke stay at the edges and never cover the body: bb_effect with one plane and calm, colours from
-   the picture, few frames. For something that is held, bb_display with fit handheld, the grip, and size about 40 divided by
+   the picture, 8 frames at most (each is a whole texture). desk_look with moving shows it in several moments. For something that is held, bb_display with fit handheld, the grip, and size about 40 divided by
    the length in model pixels (a great sword 50), so that what was built large sits in the hand as a weapon does; look at it
    in first and third person, in the inventory and on the ground. Then desk_submit animation.
 

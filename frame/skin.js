@@ -4,7 +4,9 @@ import { asAi, bare, bones, FACES, main, MASK, solids } from './paint.js';
 
 /** An outline in the cube's own plane, seen from its middle: outside of it the cube is see-through. Kept in the model. */
 new Property(Cube, 'string', 'clip', { default: '', exposed: false });
-const CLAY = 'clay';
+/** The uuid of the cube that got its place in the texture: a copy has another one and no place yet. */
+new Property(Cube, 'string', 'skinned', { default: '', exposed: false });
+const CLAY = 'clay', BARE = '#9a948c';
 
 export const clips = (named) => {
 	let n = 0;
@@ -66,10 +68,13 @@ function fineness(kind) {
 export async function unwrap({ kind = 'item', fine, again = false, name } = {}) {
 	if (!Cube.all.length || Format.java_block || !Format.optional_box_uv && Format.box_uv) return null;
 	const old = main()[0];
-	if (main().length > 1 || (old?.frameCount ?? 1) > 1) return null;
-	const bald = Cube.all.filter((cube) => FACES.every((side) => !cube.faces[side].texture) && cube.size().some((v) => v > 0.02));
+	if (main().length > 1) return null;
+	const ours = Cube.all.some(({ skinned }) => skinned), placed = (cube) => (ours ? cube.skinned === cube.uuid : FACES.some((side) => cube.faces[side].texture));
+	const bald = Cube.all.filter((cube) => !placed(cube) && cube.size().some((v) => v > 0.02));
 	const fresh = !old || bare(old.name) === CLAY || again;
 	if (!fresh && !bald.length) return null;
+	await even();
+	const frames = fresh ? 1 : old.frameCount || 1;
 	const own = Cube.all.filter((cube) => !FACES.some((side) => { const other = cube.faces[side].texture && cube.faces[side].getTexture(); return other && other !== old; }));
 	const hidden = buried(own), density = fine ?? (fresh ? fineness(kind) : Project.fine || fineness(kind)), rects = [];
 	const keep = old && !fresh ? old.ctx.getImageData(0, 0, old.canvas.width, old.canvas.height) : null, [sx, sy] = old ? [old.width / Project.getUVWidth(old), old.display_height / Project.getUVHeight(old)] : [1, 1];
@@ -79,27 +84,27 @@ export async function unwrap({ kind = 'item', fine, again = false, name } = {}) 
 		const out = { cube, side, face, u: u * density, v: v * density, skip: u < 0.012 || v < 0.012 || hidden.has(`${cube.uuid} ${side}`) || (flat(cube) && side === 'south') };
 		if (out.skip) continue;
 		[out.w, out.h] = [Math.max(1, Math.ceil(out.u - 0.02)), Math.max(1, Math.ceil(out.v - 0.02))];
-		if (keep && face.texture) {
+		if (keep && face.texture && placed(cube)) {
 			const [x1, y1, x2, y2] = [face.uv[0] * sx, face.uv[1] * sy, face.uv[2] * sx, face.uv[3] * sy];
 			if (!face.rotation && Math.abs(Math.abs(x2 - x1) - out.u) < 0.02 && Math.abs(Math.abs(y2 - y1) - out.v) < 0.02) out.from = [Math.floor(Math.min(x1, x2) + 0.01), Math.floor(Math.min(y1, y2) + 0.01), x2 < x1, y2 < y1];
 		}
 		rects.push(out);
 	}
 	if (!rects.length) return null;
-	const [wide, tall] = pack(rects), canvas = Object.assign(document.createElement('canvas'), { width: wide, height: tall }), veil = keep && glow ? Object.assign(document.createElement('canvas'), { width: wide, height: tall }) : null;
+	const [wide, tall] = pack(rects), canvas = Object.assign(document.createElement('canvas'), { width: wide, height: tall * frames }), veil = keep && glow ? Object.assign(document.createElement('canvas'), { width: wide, height: tall * frames }) : null;
 	const ground = canvas.getContext('2d');
-	ground.fillStyle = '#9a948c';
-	for (const { x, y, w, h } of rects) ground.fillRect(x, y, w, h);
+	ground.fillStyle = BARE;
+	for (let frame = 0; frame < frames; frame++) for (const { x, y, w, h } of rects) ground.fillRect(x, y + frame * tall, w, h);
 	const copy = (data, to) => {
-		const sheet = to.getImageData(0, 0, wide, tall), [a, b] = [new Uint32Array(data.data.buffer), new Uint32Array(sheet.data.buffer)];
-		for (const { x, y, w, h, from } of rects) if (from) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) b[(y + j) * wide + x + i] = a[(from[1] + j) * data.width + from[0] + i] ?? 0;
+		const sheet = to.getImageData(0, 0, wide, tall * frames), step = data.height / frames, [a, b] = [new Uint32Array(data.data.buffer), new Uint32Array(sheet.data.buffer)];
+		for (let frame = 0; frame < frames; frame++) for (const { x, y, w, h, from } of rects) if (from) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) b[(y + frame * tall + j) * wide + x + i] = a[(from[1] + frame * step + j) * data.width + from[0] + i] ?? 0;
 		to.putImageData(sheet, 0, 0);
 	};
 	if (keep) copy(keep, ground);
 	if (veil) copy(glow, veil.getContext('2d'));
 	await asAi('Lay out the texture', { elements: own, textures: [old, mask].filter(Boolean), bitmap: true, uv_mode: true }, () => {
 		const fill = (texture, from) => {
-			[texture.canvas.width, texture.canvas.height] = [texture.width, texture.height] = [wide, tall];
+			[texture.canvas.width, texture.canvas.height] = [texture.width, texture.height] = [wide, tall * frames];
 			[texture.uv_width, texture.uv_height] = [wide, tall];
 			texture.ctx.drawImage(from, 0, 0);
 			texture.keep_size = texture.internal = true;
@@ -119,14 +124,11 @@ export async function unwrap({ kind = 'item', fine, again = false, name } = {}) 
 		Project.fine = density;
 		for (const cube of own) {
 			cube.box_uv = false;
+			cube.skinned = cube.uuid;
 			cube.autouv = 0;
 			for (const side of FACES) cube.faces[side].extend({ texture: null, rotation: 0 });
 		}
-		for (const { cube, side, face, x, y, u, v } of rects) {
-			face.extend({ uv: [x, y, x + u, y + v], texture: texture.uuid });
-			// The back of a flat cube is the same drawing seen from behind.
-			if (side === 'north' && flat(cube)) cube.faces.south.extend({ uv: [x + u, y, x, y + v], texture: texture.uuid });
-		}
+		for (const { face, x, y, u, v } of rects) face.extend({ uv: [x, y, x + u, y + v], texture: texture.uuid }); // A flat cube is drawn from both sides: a second face in its plane would only flicker.
 		Canvas.updateView({ elements: own, element_aspects: { uv: true, faces: true } });
 		return { textures: [texture, ...(veil ? [mask] : [])] };
 	});
@@ -141,10 +143,43 @@ export async function clay() {
 	return true;
 }
 const inside = (x, y, outline) => { let is = false; for (let i = 0, j = outline.length - 1; i < outline.length; j = i++) if (outline[i][1] > y !== outline[j][1] > y && x < ((outline[j][0] - outline[i][0]) * (y - outline[i][1])) / (outline[j][1] - outline[i][1]) + outline[i][0]) is = !is; return is; };
+/** What glows has as many frames as the texture under it. */
+async function even() {
+	const skin = main()[0], mask = skin && Texture.all.find((other) => MASK.test(bare(other.name)) && bare(other.name).replace(MASK, '') === bare(skin.name) && other.width === skin.width);
+	if (!mask || mask.height === skin.height || skin.height % mask.height) return;
+	const canvas = Object.assign(document.createElement('canvas'), { width: skin.width, height: skin.height }), ground = canvas.getContext('2d');
+	for (let y = 0; y < skin.height; y += mask.height) ground.drawImage(mask.canvas, 0, y);
+	await asAi('Give the glow the same frames', { textures: [mask], bitmap: true }, () => {
+		[mask.canvas.width, mask.canvas.height] = [mask.width, mask.height] = [canvas.width, canvas.height];
+		[mask.uv_width, mask.uv_height] = [skin.uv_width, skin.uv_height];
+		for (const key of ['frame_time', 'fps', 'frame_order_type', 'frame_order', 'frame_interpolate']) mask[key] = skin[key];
+		mask.ctx.drawImage(canvas, 0, 0);
+		mask.updateSource(mask.canvas.toDataURL('image/png', 1));
+		return { textures: [mask] };
+	});
+}
+/** The cubes on which nothing has been painted yet. */
+export function unpainted() {
+	const texture = main()[0];
+	if (!texture || bare(texture.name) === CLAY || !Cube.all.some(({ skinned }) => skinned)) return [];
+	const { width, data } = texture.ctx.getImageData(0, 0, texture.canvas.width, texture.display_height), [sx, sy] = [texture.width / Project.getUVWidth(texture), texture.display_height / Project.getUVHeight(texture)], [r, g, b] = [1, 3, 5].map((i) => parseInt(BARE.slice(i, i + 2), 16));
+	return Cube.all.filter((cube) => FACES.some((side) => {
+		const { uv, texture: has } = cube.faces[side];
+		if (!has) return false;
+		let [all, blank] = [0, 0];
+		for (let y = Math.floor(Math.min(uv[1], uv[3]) * sy + 0.01); y < Math.max(uv[1], uv[3]) * sy - 0.01; y++) for (let x = Math.floor(Math.min(uv[0], uv[2]) * sx + 0.01); x < Math.max(uv[0], uv[2]) * sx - 0.01; x++) {
+			const i = (y * width + x) * 4;
+			if (data[i + 3]) all++, blank += data[i] === r && data[i + 1] === g && data[i + 2] === b;
+		}
+		return blank > all / 2;
+	})).map(({ name }) => name);
+}
 /** What lies outside of an outline is see-through, whatever was painted there. */
 export async function trim() {
+	await even();
 	const texture = main()[0], cut = Cube.all.filter(({ clip }) => clip);
-	if (!texture || !cut.length || (texture.frameCount ?? 1) > 1) return 0;
+	if (!texture || !cut.length) return 0;
+	const frames = texture.frameCount || 1, step = texture.display_height;
 	const sheet = texture.ctx.getImageData(0, 0, texture.canvas.width, texture.canvas.height), data = new Uint32Array(sheet.data.buffer), [sx, sy] = [texture.width / Project.getUVWidth(texture), texture.display_height / Project.getUVHeight(texture)];
 	let changed = 0;
 	for (const cube of cut) {
@@ -154,7 +189,7 @@ export async function trim() {
 			// North is seen from the front: x runs to the left.
 			const p = [w / 2 - ((x + 0.5 - u1) / (u2 - u1)) * w, h / 2 - ((y + 0.5 - v1) / (v2 - v1)) * h];
 			if (outlines.every(({ points, out }) => inside(p[0], p[1], points) !== !!out)) continue;
-			if (data[y * sheet.width + x]) (data[y * sheet.width + x] = 0), changed++;
+			for (let frame = 0; frame < frames; frame++) if (data[(y + frame * step) * sheet.width + x]) (data[(y + frame * step) * sheet.width + x] = 0), changed++;
 		}
 	}
 	if (changed) await asAi('Cut out the outlines', { textures: [texture], bitmap: true }, () => {

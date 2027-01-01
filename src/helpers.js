@@ -16,11 +16,13 @@ const grid = (middle, bottom, scale = 1) => ([column, row, ...rest]) => [near((m
 /** A cube around `centre` with its own x and y axis. size: along x, y and the third. */
 function turned(name, bone, centre, x, y, size) {
 	const z = V.cross(x, y), degrees = 180 / Math.PI, pole = Math.abs(x[2]) > 0.99999;
-	return {
+	const cube = {
 		name, bone, size: size.map(near), from: centre.map((v, i) => near(v - size[i] / 2)), pivot: centre.map(near),
 		// Straight towards the viewer two of the angles turn the same way: then one of them does all of it.
 		rotation: (pole ? [Math.atan2(-Math.sign(x[2]) * y[0], y[1]), -Math.sign(x[2]) * Math.PI / 2, 0] : [Math.atan2(y[2], z[2]), Math.asin(-x[2]), Math.atan2(x[1], x[0])]).map((angle) => near(angle * degrees)),
 	};
+	// [...between(..)] is as good as between(..) in a list.
+	return Object.defineProperty(cube, Symbol.iterator, { value: function* () { yield cube; } });
 }
 /** A bar from a to b. `face`: where its depth points, the front if left out. over: how far it goes on at both ends. */
 function between(name, bone, a, b, width, depth = width, { over = 0, face = [0, 0, 1] } = {}) {
@@ -199,12 +201,37 @@ function plate(name, bone, outline, { z = 0, plane = { o: [0, 0, z], x: [1, 0, 0
 	return [__cut(name, bone, plane.o, V.unit(plane.x), V.unit(plane.y), [{ points: outline }, ...holes.map((points) => ({ points, out: true }))])];
 }
 /** A flat piece through three or more corners [x, y, z] anywhere in space: brim of a hat, plate of armour, side of a skull, wing. thick: a second one that much further in. */
-function facet(name, bone, corners, { thick = 0, grow = 0.1 } = {}) {
+function facet(name, bone, corners, { thick = 0, grow = 0.1, centre } = {}) {
 	const o = [0, 1, 2].map((k) => corners.reduce((sum, v) => sum + v[k], 0) / corners.length), x = V.unit(V.sub(corners[1], corners[0]));
 	let normal = V.unit(corners.reduce((sum, a, i) => V.add(sum, V.cross(V.sub(a, o), V.sub(corners[(i + 1) % corners.length], o))), [0, 0, 0]));
-	if (V.dot(normal, [o[0], 0, o[2]]) < 0) normal = V.mul(normal, -1);
+	if (V.dot(normal, centre ? V.sub(o, centre) : [o[0], 0, o[2]]) < 0) normal = V.mul(normal, -1);
 	const y = V.cross(x, normal), flat = corners.map((v) => { const d = V.sub(v, o); return [V.dot(d, x), V.dot(d, y)]; }), outline = shrink(flat, -grow);
 	return [0, ...(thick ? [thick] : [])].map((deep, i) => __cut(i ? `${name}_in` : name, bone, V.sub(o, V.mul(normal, deep)), x, y, [{ points: outline }]));
+}
+/**
+ * A hollow body around the line from a to b, its skin cut to the pixel: shape is [[how far along 0..1, radius], ..].
+ * Spike, icicle, tooth: [[0, 1.5], [1, 0]]. Crystal: [[0, 1], [0.7, 1.4], [1, 0]]. Ball: [[0, 0], [0.15, 0.7], [0.5, 1], [0.85, 0.7], [1, 0]] times its radius. Bell, cup, knob likewise.
+ */
+function solid(name, bone, a, b, shape, { sides = 6, turn = 0, flat = 1 } = {}) {
+	const way = V.sub(b, a), y = V.unit(way), x = V.unit(V.cross(y, Math.abs(y[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1])), z = V.cross(x, y), out = [];
+	const at = ([t, r], k) => { const angle = ((k + turn) / sides) * 2 * Math.PI; return V.add(V.add(a, V.mul(way, t)), V.add(V.mul(x, Math.cos(angle) * r), V.mul(z, Math.sin(angle) * r * flat))); };
+	shape.slice(1).forEach((next, i) => {
+		const last = shape[i];
+		if (last[1] < 0.01 && next[1] < 0.01) return;
+		for (let k = 0; k < sides; k++) {
+			const ends = (one) => (one[1] < 0.01 ? [at(one, k)] : [at(one, k), at(one, k + 1)]);
+			out.push(...facet(`${name}_${i + 1}${'abcdefghijkl'[k]}`, bone, [...ends(last), ...ends(next).reverse()], { centre: V.add(a, V.mul(way, (last[0] + next[0]) / 2)), grow: 0.06 }));
+		}
+	});
+	return out;
+}
+/** A solid slab with straight edges on four corners in space, thick inwards: bone, armour, planks, brims. */
+function slab(name, bone, corners, thick = 1, { centre = [0, 0, 0] } = {}) {
+	const o = [0, 1, 2].map((k) => corners.reduce((sum, v) => sum + v[k], 0) / corners.length), x = V.unit(V.sub(V.add(corners[1], corners[2]), V.add(corners[0], corners[3])));
+	let n = V.unit(V.cross(V.sub(corners[2], corners[0]), V.sub(corners[3], corners[1])));
+	if (V.dot(n, V.sub(o, centre)) < 0) n = V.mul(n, -1);
+	const y = V.cross(n, x), wide = (axis) => { const all = corners.map((v) => V.dot(V.sub(v, o), axis)); return Math.max(...all) - Math.min(...all); };
+	return [turned(name, bone, V.sub(o, V.mul(n, thick / 2)), x, y, [wide(x), wide(y), thick])];
 }
 /** A cube around `centre`, its own x and y axis pointing wherever you like, size along x, y and the third. */
 const box = (name, bone, centre, size, { x = [1, 0, 0], y = [0, 1, 0] } = {}) => turned(name, bone, centre, V.unit(x), V.unit(V.sub(y, V.mul(V.unit(x), V.dot(y, V.unit(x))))), size);
@@ -223,7 +250,7 @@ function sheet(name, bone, a, b, za, zb, { parts = 6, outline, holes = [], sides
 		for (const v of all) { const [dx, dy, dz] = V.sub(v, m); xx += dx * dx; xy += dx * dy; yy += dy * dy; xz += dx * dz; yz += dy * dz; }
 		const det = xx * yy - xy * xy || 1e-9, [gx, gy] = [(xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det], grown = shrink(cell, -0.14);
 		for (const side of sides) {
-			const on = ([x, y]) => [x, y, side * (m[2] + gx * (x - m[0]) + gy * (y - m[1]))], o = on(m), way = V.unit(V.sub(on(p.at(-1)), on(p[0])));
+			const on = ([x, y]) => [x, y, side * (m[2] + (i % 2) * 0.05 + gx * (x - m[0]) + gy * (y - m[1]))], o = on(m), way = V.unit(V.sub(on(p.at(-1)), on(p[0])));
 			// The drawn side looks outwards.
 			const normal = V.unit([-gx * side, -gy * side, 1].map((v) => v * side)), y = V.unit(V.sub(V.sub([0, 1, 0], V.mul(normal, normal[1])), [0, 0, 0])), lean = Math.abs(V.dot(way, y)) > 0.3 ? V.mul(way, Math.sign(V.dot(way, y))) : y, x = V.unit(V.cross(normal, lean));
 			const local = (points) => points.map((v) => { const d = V.sub(on(v), o); return [V.dot(d, x), V.dot(d, lean)]; });
@@ -239,12 +266,13 @@ function rim(name, bone, points, width, depth, { parts = 1, z = 0 } = {}) {
 }
 /** Something round along points [x, y, z]: a grip, a neck, a horn, a tentacle. radius: a number, a list from start to end, or t => number. sides: 3 gives six corners, 4 eight. */
 function tube(name, bone, points, radius, { sides = 3, parts = 2, over = 0.06 } = {}) {
+	sides = Math.min(6, Math.max(1, sides === 2 ? 1 : Math.round(sides)));
 	const line = points.length > 2 ? smooth(points, parts) : points, r = __along(radius), n = line.length - 1, out = [];
 	line.slice(1).forEach((b, i) => {
 		const a = line[i], y = V.unit(V.sub(b, a)), side = V.unit(V.cross(y, Math.abs(y[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1])), face = V.cross(side, y), R = r((i + 0.5) / n);
 		for (let k = 0; k < sides; k++) {
 			const angle = (Math.PI * k) / sides, turnedTo = V.add(V.mul(face, Math.cos(angle)), V.mul(side, Math.sin(angle)));
-			out.push(between(`${name}_${i + 1}${'abcdef'[k]}`, bone, a, b, 2 * R * Math.tan(Math.PI / 2 / sides), 2 * R, { over: over + k * 0.012 + (i % 2) * 0.006, face: turnedTo }));
+			out.push(between(`${name}_${i + 1}${'abcdef'[k]}`, bone, a, b, sides > 1 ? 2 * R * Math.tan(Math.PI / 2 / sides) : 2 * R, 2 * R + (i % 2) * 0.06, { over: over + k * 0.012 + (i % 2) * 0.006, face: turnedTo }));
 		}
 	});
 	return out;

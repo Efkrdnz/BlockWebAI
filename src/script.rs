@@ -45,12 +45,14 @@ fn calculate(library: &str, code: &str, texels: Option<&Value>) -> Answer<(Optio
         let (before, after) = texels.map_or(Default::default(), |texels| ("__paint(".to_string(), format!(", {texels})")));
         // In a scope of its own, so that it may use the same names as the helpers.
         let value = context.eval(Source::from_bytes(&format!("(() => {{\n{library}\nreturn {before}(() => {{\n{code}\n}})(){after};\n}})()")))?;
+        // By JavaScript's own rules, so that whatever it does not write is left out.
+        let value = if value.is_undefined() { value } else { let stringify = context.eval(Source::from_bytes("JSON.stringify"))?; stringify.as_callable().ok_or_else(|| JsNativeError::typ().with_message("no JSON"))?.call(&JsValue::undefined(), &[value], &mut context)? };
         let printed = context.eval(Source::from_bytes("__out.join('\\n')"))?;
         Ok((value, printed))
     };
     let (value, printed) = work().map_err(|error| format!("The script failed: {error}"))?;
     let printed: String = printed.as_string().map(|text| text.to_std_string_escaped()).unwrap_or_default().chars().take(PRINTED).collect();
-    let value = value.to_json(&mut context).map_err(|error| format!("What it returned is no JSON: {error}"))?;
+    let value = match value.as_string() { Some(json) => Some(serde_json::from_str::<Value>(&json.to_std_string_escaped()).map_err(|error| format!("What it returned is no JSON: {error}"))?), None => None };
     Ok((value.map(whole), printed))
 }
 /// 2.0 is 2 again, the way JavaScript itself writes it.

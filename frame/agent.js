@@ -1,9 +1,9 @@
 // The desk's hand inside Blockbench: opens and saves the model, takes pictures, passes the AI's calls to the engine.
-import { corners, distance, dressUp } from './look.js';
+import { corners, distance, dressUp, solids } from './look.js';
 import { brush } from './brush.js';
 import { glows, shine } from './glow.js';
-import { flicker, pixels, texels } from './paint.js';
-import { clay, clips, trim, unwrap } from './skin.js';
+import { bones, flicker, pixels, texels } from './paint.js';
+import { clay, clips, trim, unpainted, unwrap } from './skin.js';
 import { advance, film, isPlaying, motions, onPlaying, play, still, stop } from './motion.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -29,7 +29,7 @@ function selection() {
 }
 
 /** A camera around the model that has all the points in view from every side, so that a turning model keeps its size. */
-function camera(points, pitch, size, type) {
+function camera(points, pitch, size, type, paper) {
 	const view = Screencam.NoAAPreview ?? MediaPreview;
 	const lean = (pitch * Math.PI) / 180;
 	const towards = (yaw) => new THREE.Vector3(Math.sin(yaw) * Math.cos(lean), Math.sin(lean), -Math.cos(yaw) * Math.cos(lean));
@@ -48,10 +48,12 @@ function camera(points, pitch, size, type) {
 		let url;
 		Canvas.withoutGizmos(() => {
 			view.render();
-			if (!glows() || Project.view_mode !== 'textured') return void (url = view.canvas.toDataURL(type, 0.85));
+			const lit = glows() && Project.view_mode === 'textured';
+			if (!lit && !paper) return void (url = view.canvas.toDataURL(type, 0.85));
 			const picture = Object.assign(document.createElement('canvas'), { width: view.canvas.width, height: view.canvas.height });
 			picture.getContext('2d').drawImage(view.canvas, 0, 0);
-			shine(view, picture);
+			if (lit) shine(view, picture);
+			if (paper) Object.assign(picture.getContext('2d'), { globalCompositeOperation: 'destination-over', fillStyle: paper }).fillRect(0, 0, picture.width, picture.height);
 			url = picture.toDataURL(type, 0.85);
 		});
 		return url;
@@ -71,7 +73,7 @@ const api = {
 	},
 	/** clay: one colour with light and shadow, so that a shape can be judged. Else as painted. */
 	dress(clay) {
-		const mode = clay && !Cube.all.some((cube) => cube.clip) ? 'solid' : 'textured';
+		const mode = clay ? 'solid' : 'textured';
 		if (!project() || Project.view_mode === mode) return;
 		BarItems.view_mode.set(mode);
 		BarItems.view_mode.onChange();
@@ -119,10 +121,12 @@ const api = {
 		if (project()) Project.saved = true;
 	},
 	/** Pictures from chosen angles without touching the user's camera. yaw 0 looks at the front (north). */
-	render: ({ yaws, pitch = 20, size = 512, type = 'image/png' }) => still(() => {
-		const points = project() ? corners() : [];
+	render: ({ yaws, pitch = 20, size = 512, type = 'image/png', paper, parts }) => still(() => {
+		const near = parts?.length && project() ? Cube.all.filter((cube) => [cube, ...bones(cube)].some((one) => parts.some((part) => one.name.toLowerCase() === part.toLowerCase() || handle(one) === part))) : null;
+		if (near && !near.length) throw new Error(`There is no bone or cube called ${parts.join(', ')}. Bones: ${Group.all.map(({ name }) => name).join(', ')}`);
+		const points = project() ? corners(near ? near.map(({ mesh }) => mesh) : solids()) : [];
 		if (!points.length) return [];
-		const shoot = camera(points, pitch, size, type);
+		const shoot = camera(points, pitch, size, type, paper);
 		return yaws.map(shoot);
 	}),
 	/** For desk_paint. */
@@ -140,13 +144,14 @@ const api = {
 	clips: (named) => clips(named),
 	cut: () => !!project() && Cube.all.some((cube) => cube.clip),
 	clay: () => still(() => (busy(), clay())),
+	unpainted: () => still(() => (project() ? unpainted() : [])),
 	trim: () => still(() => (busy(), trim())),
 	unwrap: (what) => still(() => (busy(), unwrap(what))),
 	/** A piece of a clip as pictures, for devices that only see pictures. */
-	film({ uuid, yaw, pitch = 20, size = 420, type = 'image/webp', fps = 12, from = 0, count = 8 }) {
+	film({ uuid, yaw, pitch = 20, size = 420, type = 'image/webp', fps = 12, from = 0, count = 8, paper }) {
 		if (!project()) return { total: 0, pictures: [] };
 		let shoot;
-		return film({ uuid, fps, from, count }, (reached) => (shoot ??= camera(reached, pitch, size, type))(yaw));
+		return film({ uuid, fps, from, count }, (reached) => (shoot ??= camera(reached, pitch, size, type, paper))(yaw));
 	},
 	/** A clip by its uuid, '' for the textures alone, null to stop. */
 	play(uuid) {

@@ -1,6 +1,6 @@
 //! Leads every model from its picture to the end without anybody pressing anything: starts what has room, lets a second
 //! pair of eyes look at each stage, sends back what is weak, and goes on where it was after a break.
-use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, lang, session::{Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
+use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, lang, session::{PAPER, Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
 use serde_json::{Value, json};
 use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::Duration};
 use tokio::time::{sleep, timeout};
@@ -231,7 +231,7 @@ fn opening(session: &Session, again: bool) -> String {
 
 /// The model from some sides, as it is dressed at the moment.
 async fn sides(session: &Session, yaws: &[i32]) -> Vec<Value> {
-    let pictures = session.act("render", json!([{ "yaws": yaws, "pitch": 12, "size": 860, "type": "image/png" }])).await.unwrap_or_default();
+    let pictures = session.act("render", json!([{ "yaws": yaws, "pitch": 12, "size": 860, "type": "image/png", "paper": PAPER }])).await.unwrap_or_default();
     pictures.as_array().into_iter().flatten().filter_map(|url| Some(picture(&from_url(url.as_str()?)?))).collect()
 }
 fn picture(png: &[u8]) -> Value {
@@ -241,7 +241,7 @@ fn picture(png: &[u8]) -> Value {
 async fn near(session: &Session) -> Vec<Value> {
     let mut all = vec![];
     for yaw in [0, 40] {
-        let large = session.act("render", json!([{ "yaws": [yaw], "pitch": if yaw == 0 { 0 } else { 28 }, "size": 2000, "type": "image/png" }])).await.unwrap_or_default();
+        let large = session.act("render", json!([{ "yaws": [yaw], "pitch": if yaw == 0 { 0 } else { 28 }, "size": 2000, "type": "image/png", "paper": PAPER }])).await.unwrap_or_default();
         if let Some(png) = large[0].as_str().and_then(from_url) { all.extend(pieces(&png).iter().map(|piece| picture(piece))) }
     }
     all
@@ -251,6 +251,9 @@ pub async fn sights(session: &Session) -> Vec<Value> {
     let mut all = sides(session, &[0, 40, 90, 180]).await;
     all.extend(near(session).await);
     all.into_iter().map(|one| json!({ "type": "image", "data": one["source"]["data"], "mimeType": one["source"]["media_type"] })).collect()
+}
+pub async fn moments(session: &Session) -> Vec<Value> {
+    film(session).await.into_iter().map(|one| if one["type"] == "image" { json!({ "type": "image", "data": one["source"]["data"], "mimeType": one["source"]["media_type"] }) } else { one }).collect()
 }
 /// From the way tools send pictures to the way messages carry them.
 fn message_picture(part: &Value) -> Value {
@@ -441,7 +444,7 @@ Answer with nothing but this JSON:
 async fn film(session: &Session) -> Vec<Value> {
     const FPS: u64 = 20;
     let clip = session.act("facts", json!([])).await.ok().and_then(|facts| facts["clips"][0]["uuid"].as_str().map(str::to_string));
-    let ask = |from: u64, count: u64| json!([{ "uuid": clip, "yaw": 20, "pitch": 12, "size": 560, "type": "image/png", "fps": FPS, "from": from, "count": count }]);
+    let ask = |from: u64, count: u64| json!([{ "uuid": clip, "yaw": 20, "pitch": 12, "size": 760, "type": "image/png", "paper": PAPER, "fps": FPS, "from": from, "count": count }]);
     let Ok(first) = session.act("film", ask(0, 1)).await else { return vec![] };
     let total = first["total"].as_u64().unwrap_or(0);
     if total < 2 { return vec![] }

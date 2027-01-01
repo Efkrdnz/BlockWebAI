@@ -170,7 +170,7 @@ export function texels({ parts = [], now = false }) {
 	}
 	const missing = wanted.filter((name) => !known.has(name));
 	if (missing.length) throw new Error(`No bone or cube is called ${missing.join(', ')}. Bones: ${Group.all.map((bone) => bone.name).join(', ')}.`);
-	if (!faces.length) throw new Error('These parts have no painted faces: bb_uv pack and bb_texture create come first.');
+	if (!faces.length) throw new Error('These parts have no faces that anybody could see.');
 	return { cubes, faces, frames: Math.max(...textures.map((texture) => texture.frameCount || 1)), textures: textures.map((texture) => ({ name: texture.name, frames: texture.frameCount || 1 })) };
 }
 

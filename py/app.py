@@ -146,7 +146,7 @@ def sketch(wk, name, home):
 def take(wk, name, home, which):
     """the drawing upright, the tip on top, see-through around it"""
     from PIL import Image
-    all_ = ideas(wk, name, home); which = which or next(iter(all_)) if len(all_) == 1 else which
+    all_ = ideas(wk, name, home); which = next(iter(all_)) if len(all_) == 1 else which
     if which not in all_: wk.stop(f'None is called "{which}". There are: ' + ', '.join(all_))
     parts = all_[which]; b = bounds(parts); k = min(1300 / (b[2] - b[0]), 1300 / (b[3] - b[1]), 40); W, H = int((b[2] - b[0]) * k) + 60, int((b[3] - b[1]) * k) + 60
     rgb, a = draw(parts, (W, H), k); im = np.dstack([np.rint(rgb), np.rint(a * 255)]).clip(0, 255).astype(np.uint8)

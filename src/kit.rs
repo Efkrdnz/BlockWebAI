@@ -49,7 +49,12 @@ fn form(model: &Value) -> String {
         }
     }
     let paint: Vec<&Value> = model["textures"].as_array().into_iter().flatten().map(|texture| &texture["source"]).collect();
-    hash(json!([plain(&model["elements"]), plain(&model["groups"]), plain(&model["outliner"]), plain(&model["animations"]), model["display"], paint]).to_string())
+    // As soon as a movement is played Blockbench notes every bone in it, also those that stand still.
+    let mut clips = plain(&model["animations"]);
+    for clip in clips.as_array_mut().into_iter().flatten() {
+        if let Some(bones) = clip["animators"].as_object_mut() { bones.retain(|_, bone| bone["keyframes"].as_array().is_some_and(|keys| !keys.is_empty())) }
+    }
+    hash(json!([plain(&model["elements"]), plain(&model["groups"]), plain(&model["outliner"]), clips, model["display"], paint]).to_string())
 }
 
 const FILES: [&str; 2] = ["sketch.py", "weapon.py"];
@@ -270,10 +275,11 @@ mod tests {
     }
     #[test]
     fn a_recipe_holds_until_somebody_changes_the_model() {
-        let mut model = json!({ "elements": [{ "name": "a", "from": [0, 0, 0], "selected": false }], "groups": [], "outliner": [{ "uuid": "g", "isOpen": false }], "animations": [], "textures": [{ "source": "x" }] });
+        let mut model = json!({ "elements": [{ "name": "a", "from": [0, 0, 0], "selected": false }], "groups": [], "outliner": [{ "uuid": "g", "isOpen": false }], "animations": [{ "name": "misc.idle", "animators": { "a": { "keyframes": [{ "time": 0 }] } } }], "textures": [{ "source": "x" }] });
         model["weapon_kit"] = json!({ "files": { "weapon.py": "1" }, "form": form(&model) }).to_string().into();
         assert_eq!(recipe(&model.to_string()).unwrap()["weapon.py"], "1");
         model["outliner"][0]["isOpen"] = true.into();
+        model["animations"][0]["animators"]["b"] = json!({ "name": "haft", "type": "bone" });
         assert!(recipe(&model.to_string()).is_some());
         model["elements"][0]["from"][0] = 1.into();
         assert!(recipe(&model.to_string()).is_none());

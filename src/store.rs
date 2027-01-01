@@ -16,6 +16,8 @@ pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for letter in name.to_lowercase().chars() {
         match letter {
+            // Captain's bite: captains-bite.
+            '\'' | '’' => {}
             'ı' | 'î' => out.push('i'),
             'ş' => out.push('s'),
             'ğ' => out.push('g'),
@@ -432,6 +434,7 @@ mod tests {
     fn names_become_folders() {
         assert_eq!(slug("Mor Kılıç!"), "mor-kilic");
         assert_eq!(slug("ŞİMŞEK  ğüöç"), "simsek-guoc");
+        assert_eq!(slug("Captain's Bite"), "captains-bite");
         assert_eq!(slug("../.."), "desk");
     }
     #[test]

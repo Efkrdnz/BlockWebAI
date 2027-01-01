@@ -200,32 +200,64 @@ function __cut(name, bone, o, x, y, outlines) {
 function plate(name, bone, outline, { z = 0, plane = { o: [0, 0, z], x: [1, 0, 0], y: [0, 1, 0] }, holes = [] } = {}) {
 	return [__cut(name, bone, plane.o, V.unit(plane.x), V.unit(plane.y), [{ points: outline }, ...holes.map((points) => ({ points, out: true }))])];
 }
-/** A flat piece through three or more corners [x, y, z] anywhere in space: brim of a hat, plate of armour, side of a skull, wing. thick: a second one that much further in. */
-function facet(name, bone, corners, { thick = 0, grow = 0.1, centre } = {}) {
-	const o = [0, 1, 2].map((k) => corners.reduce((sum, v) => sum + v[k], 0) / corners.length), x = V.unit(V.sub(corners[1], corners[0]));
-	let normal = V.unit(corners.reduce((sum, a, i) => V.add(sum, V.cross(V.sub(a, o), V.sub(corners[(i + 1) % corners.length], o))), [0, 0, 0]));
-	if (V.dot(normal, centre ? V.sub(o, centre) : [o[0], 0, o[2]]) < 0) normal = V.mul(normal, -1);
-	const y = V.cross(x, normal), flat = corners.map((v) => { const d = V.sub(v, o); return [V.dot(d, x), V.dot(d, y)]; }), outline = shrink(flat, -grow);
-	return [0, ...(thick ? [thick] : [])].map((deep, i) => __cut(i ? `${name}_in` : name, bone, V.sub(o, V.mul(normal, deep)), x, y, [{ points: outline }]));
-}
 /**
- * A hollow body around the line from a to b, its skin cut to the pixel: shape is [[how far along 0..1, radius], ..].
- * Spike, icicle, tooth: [[0, 1.5], [1, 0]]. Crystal: [[0, 1], [0.7, 1.4], [1, 0]]. Ball: [[0, 0], [0.15, 0.7], [0.5, 1], [0.85, 0.7], [1, 0]] times its radius. Bell, cup, knob likewise.
+ * A flat piece through three or more corners [x, y, z] anywhere in space, one after another around it: wing, fin, cloth, plate.
+ * Its outer side looks away from centre. thick: a body with these edges instead, closed on all sides (corners + 2 cubes).
  */
-function solid(name, bone, a, b, shape, { sides = 6, turn = 0, flat = 1 } = {}) {
-	const way = V.sub(b, a), y = V.unit(way), x = V.unit(V.cross(y, Math.abs(y[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1])), z = V.cross(x, y), out = [];
-	const at = ([t, r], k) => { const angle = ((k + turn) / sides) * 2 * Math.PI; return V.add(V.add(a, V.mul(way, t)), V.add(V.mul(x, Math.cos(angle) * r), V.mul(z, Math.sin(angle) * r * flat))); };
-	shape.slice(1).forEach((next, i) => {
-		const last = shape[i];
-		if (last[1] < 0.01 && next[1] < 0.01) return;
-		for (let k = 0; k < sides; k++) {
-			const ends = (one) => (one[1] < 0.01 ? [at(one, k)] : [at(one, k), at(one, k + 1)]);
-			out.push(...facet(`${name}_${i + 1}${'abcdefghijkl'[k]}`, bone, [...ends(last), ...ends(next).reverse()], { centre: V.add(a, V.mul(way, (last[0] + next[0]) / 2)), grow: 0.06 }));
-		}
-	});
+function facet(name, bone, corners, { thick = 0, grow = 0.1, centre } = {}) {
+	const count = corners.length, middle = (...all) => [0, 1, 2].map((k) => all.reduce((sum, v) => sum + v[k], 0) / all.length), o = middle(...corners), edge = corners.map((v, i) => V.len(V.sub(corners[(i + 1) % count], v)));
+	let normal = V.unit(corners.reduce((sum, a, i) => V.add(sum, V.cross(V.sub(a, o), V.sub(corners[(i + 1) % count], o))), [0, 0, 0]));
+	if (V.dot(normal, centre ? V.sub(o, centre) : [o[0], 0, o[2]]) < 0) normal = V.mul(normal, -1);
+	// The pixels run along its middle line, so that both sides of a tapering piece look alike.
+	const small = edge.indexOf(Math.min(...edge)), lines = count === 3 ? [[middle(corners[small], corners[(small + 1) % 3]), corners[(small + 2) % 3]]] : count === 4 ? [0, 1].map((k) => [middle(corners[k], corners[k + 1]), middle(corners[k + 2], corners[(k + 3) % 4])]) : [[corners[0], corners[1]]];
+	const along = lines.map(([a, b]) => V.sub(b, a)).sort((a, b) => V.len(b) - V.len(a))[0], x = V.unit(V.sub(along, V.mul(normal, V.dot(along, normal)))), y = V.cross(x, normal);
+	const outline = shrink(corners.map((v) => { const d = V.sub(v, o); return [V.dot(d, x), V.dot(d, y)]; }), -grow), out = [__cut(name, bone, o, x, y, [{ points: outline }])];
+	if (!thick) return out;
+	const inner = corners.map((v) => V.sub(v, V.mul(normal, thick)));
+	out.push(__cut(`${name}_in`, bone, V.sub(o, V.mul(normal, thick)), x, y, [{ points: outline }]));
+	corners.forEach((a, i) => { const k = (i + 1) % count; out.push(...facet(`${name}_side${i + 1}`, bone, [a, corners[k], inner[k], inner[i]], { centre: V.sub(o, V.mul(normal, thick / 2)), grow: 0.04 })); });
 	return out;
 }
-/** A solid slab with straight edges on four corners in space, thick inwards: bone, armour, planks, brims. */
+/** The skin between rings of points, each ring with the same number of them or a single one; the ends are closed. */
+function __skin(name, bone, rings, hearts) {
+	const out = [], letter = (k) => 'abcdefghijklmnop'[k];
+	rings.slice(1).forEach((next, i) => {
+		const last = rings[i], n = Math.max(last.length, next.length), heart = V.mul(V.add(hearts[i], hearts[i + 1]), 0.5);
+		if (n < 3) return;
+		for (let k = 0; k < n; k++) {
+			const ends = (ring) => (ring.length < 2 ? [ring[0]] : [ring[k], ring[(k + 1) % n]]);
+			out.push(...facet(`${name}_${i + 1}${letter(k)}`, bone, [...ends(last), ...ends(next).reverse()], { centre: heart, grow: 0.06 }));
+		}
+	});
+	[[0, 1], [rings.length - 1, rings.length - 2]].forEach(([end, from], i) => { if (rings[end].length > 2) out.push(...facet(`${name}_end${i + 1}`, bone, rings[end], { centre: hearts[from], grow: 0.03 })); });
+	return out;
+}
+const __ring = (o, x, z, r, { sides, turn = 0, flat = 1, rough = 0, seed = 0 }, i) => (r < 0.01 ? [o] : Array.from({ length: sides }, (_, k) => {
+	const angle = ((k + turn) / sides) * 2 * Math.PI, chance = Math.sin(k * 127.1 + i * 311.7 + seed * 74.7) * 43758.5453, R = r * (1 + rough * (2 * (chance - Math.floor(chance)) - 1));
+	return V.add(o, V.add(V.mul(x, Math.cos(angle) * R), V.mul(z, Math.sin(angle) * R * flat)));
+}));
+const __side = (y) => V.unit(V.cross(y, Math.abs(y[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1]));
+/**
+ * A closed, faceted body around the line from a to b, edges cut to the pixel: shape is [[how far along 0..1, radius], ..].
+ * Spike, icicle, tooth: [[0, 1.5], [1, 0]]. Crystal: [[0, 1], [0.7, 1.4], [1, 0]]. Ball: [[0, 0], [0.15, 0.7], [0.5, 1], [0.85, 0.7], [1, 0]] times its radius. Bell, cup, knob likewise.
+ * rough 0.1 to 0.25 with a seed: stone, lump, clod. One cube for each of the sides of each section.
+ */
+function solid(name, bone, a, b, shape, { sides = 6, ...more } = {}) {
+	const way = V.sub(b, a), y = V.unit(way), x = __side(y), z = V.cross(x, y), hearts = shape.map(([t]) => V.add(a, V.mul(way, t)));
+	return __skin(name, bone, shape.map(([, r], i) => __ring(hearts[i], x, z, r, { sides, ...more }, i)), hearts);
+}
+/** The same along a curve, smooth and without joints: root, horn, tail, tentacle, neck. radius: a list from start to end, 0 is a point. sides x sections cubes. */
+function limb(name, bone, points, radius, { sides = 5, parts = 2, ...more } = {}) {
+	const line = points.length > 2 ? smooth(points, parts) : points, n = line.length - 1, r = __along(radius);
+	let x = null;
+	const rings = line.map((o, i) => {
+		const y = V.unit(V.sub(line[Math.min(n, i + 1)], line[Math.max(0, i - 1)]));
+		x = x ? V.unit(V.sub(x, V.mul(y, V.dot(x, y)))) : __side(y);
+		return __ring(o, x, V.cross(x, y), r(i / n), { sides, ...more }, i);
+	});
+	return __skin(name, bone, rings, line);
+}
+/** One solid rectangle laid on four corners in space, thick inwards: bone, armour, planks, brims. Corners that taper: facet with thick. */
 function slab(name, bone, corners, thick = 1, { centre = [0, 0, 0] } = {}) {
 	const o = [0, 1, 2].map((k) => corners.reduce((sum, v) => sum + v[k], 0) / corners.length), x = V.unit(V.sub(V.add(corners[1], corners[2]), V.add(corners[0], corners[3])));
 	let n = V.unit(V.cross(V.sub(corners[2], corners[0]), V.sub(corners[3], corners[1])));

@@ -6,13 +6,17 @@ import { asAi, bare, bones, FACES, main, MASK, solids } from './paint.js';
 new Property(Cube, 'string', 'clip', { default: '', exposed: false });
 /** The uuid of the cube that got its place in the texture: a copy has another one and no place yet. */
 new Property(Cube, 'string', 'skinned', { default: '', exposed: false });
+new Property(Cube, 'boolean', 'effect', { default: false, exposed: false });
 const CLAY = 'clay', BARE = '#9a948c';
 
 export const clips = (named) => {
 	let n = 0;
-	for (const cube of Cube.all) if (named[cube.name]) (cube.clip = JSON.stringify(named[cube.name])), n++;
+	// A box that takes the place of a cut piece is whole again.
+	for (const cube of Cube.all) if (cube.name in named) (cube.clip = named[cube.name] ? JSON.stringify(named[cube.name]) : ''), n++;
 	return n;
 };
+/** Drawn lightning, flames and the like: planes that came without a place in the skin. */
+export const effects = () => { for (const cube of Cube.all) if (cube.skinned !== cube.uuid) (cube.effect = true), (cube.skinned = cube.uuid); };
 const flat = (cube) => Math.abs(cube.size(2) + 2 * (cube.inflate || 0)) < 0.011;
 const clipped = () => Cube.all.some(({ clip }) => clip);
 
@@ -57,7 +61,7 @@ function fineness(kind) {
 	const box = new THREE.Box3().setFromObject(Project.model_3d), long = Math.max(...box.getSize(new THREE.Vector3()).toArray(), 1);
 	const area = Cube.all.reduce((sum, cube) => sum + FACES.reduce((all, side) => { const [w, h] = sidesOf(cube, side); return all + w * h; }, 0), 0);
 	let fine = kind === 'item' ? Math.min(6, Math.max(1, Math.round(440 / long))) : Math.min(2, Math.max(1, Math.round(220 / long)));
-	while (fine > 1 && area * fine * fine > 700_000) fine--;
+	while (fine > 1 && area * fine * fine > 1_300_000) fine--;
 	return fine;
 }
 

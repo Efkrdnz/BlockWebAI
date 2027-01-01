@@ -534,8 +534,8 @@ impl Session {
         let (java, shaping) = self.work(|work| (work.job.made.java(), work.stage == "shape" && !work.job.finished)).unwrap_or((true, false));
         // The outlines of flat pieces are the desk's own: the engine knows boxes.
         let mut cuts = serde_json::Map::new();
-        if name == "bb_build" { for cube in args["cubes"].as_array_mut().into_iter().flatten() { if let Some(clip) = cube.as_object_mut().and_then(|cube| cube.remove("clip")) { cuts.insert(cube["name"].as_str().unwrap_or("").into(), clip); } } }
-        if !cuts.is_empty() && java { return text("plate and sheet are cut out of flat pieces that lean freely, and plain Java turns cubes by 22.5 and 45 degrees around one axis only. Build this one from boxes.", true) }
+        if name == "bb_build" { for cube in args["cubes"].as_array_mut().into_iter().flatten() { let clip = cube.as_object_mut().and_then(|cube| cube.remove("clip")).unwrap_or(Value::Null); cuts.insert(cube["name"].as_str().unwrap_or("").into(), clip); } }
+        if cuts.values().any(|clip| !clip.is_null()) && java { return text("plate and sheet are cut out of flat pieces that lean freely, and plain Java turns cubes by 22.5 and 45 degrees around one axis only. Build this one from boxes.", true) }
         if !java && !shaping && (name == "bb_uv" || name == "bb_texture" && args["action"] == "create") && let Ok(skin) = self.act("unwrap", json!([{}])).await && (!skin.is_null() || self.act("facts", json!([])).await.is_ok_and(|facts| number(&facts, "textures") > 0)) {
             return text("The texture is laid out already, every face with a place of its own, and new cubes get theirs by themselves. Paint with desk_paint.", false);
         }
@@ -549,13 +549,14 @@ impl Session {
             result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
         }
         let ok = result.as_ref().is_ok_and(|result| result["isError"] != true);
+        if !java && ok && let Ok(result) = &mut result { for part in result["content"].as_array_mut().into_iter().flatten() { if let Some(said) = part["text"].as_str().map(quieter) { part["text"] = said.into() } } }
         if writes && ok && !java {
+            if name == "bb_effect" { let _ = self.act("effects", json!([])).await; }
             if !cuts.is_empty() { let _ = self.act("clips", json!([cuts])).await; }
             if shaping { let _ = self.act("clay", json!([])).await; } else {
                 let _ = self.act("unwrap", json!([{ "kind": self.kind() }])).await;
                 if ["bb_paint", "bb_skin"].contains(&name) { let _ = self.act("trim", json!([])).await; }
             }
-            if let Ok(result) = &mut result { for part in result["content"].as_array_mut().into_iter().flatten() { if let Some(said) = part["text"].as_str().map(quieter) { part["text"] = said.into() } } }
             if !shaping && name != "bb_bones" && let Ok(result) = &mut result && let Some(content) = result["content"].as_array_mut() { content.extend(self.blank().await.map(words)) }
         }
         self.live.lock().unwrap().tool = None;
@@ -816,7 +817,7 @@ impl Session {
         let yaws: Vec<i64> = args["from"].as_array().into_iter().flatten().filter_map(|from| from.as_i64().or_else(|| Some(match from.as_str()? { "front" => 0, "angle" => 40, "side" => 90, "back" => 180, "other_angle" => -40, "other_side" => -90, "back_angle" => 220, _ => return None }))).take(6).collect();
         let yaws = if yaws.is_empty() { vec![0, 40, 90] } else { yaws };
         let parts = args["parts"].as_array().cloned().unwrap_or_default();
-        let pictures = self.act("render", json!([{ "yaws": yaws, "pitch": args["pitch"].as_i64().unwrap_or(10).clamp(-85, 85), "size": if yaws.len() < 3 { 1200 } else { 900 }, "type": "image/webp", "paper": PAPER, "parts": parts }])).await?;
+        let pictures = self.act("render", json!([{ "yaws": yaws, "pitch": args["pitch"].as_i64().unwrap_or(10).clamp(-85, 85), "size": if yaws.len() < 3 { 1200 } else { 900 }, "type": "image/webp", "paper": PAPER, "parts": parts, "alone": args["alone"] == true }])).await?;
         let mut content: Vec<Value> = pictures.as_array().into_iter().flatten().filter_map(|url| shown_url(url.as_str()?)).collect();
         if content.is_empty() { return Err("There is nothing to see yet.".into()) }
         if args["moving"] == true { content.extend(crate::run::moments(self).await) }
@@ -838,7 +839,7 @@ impl Session {
         // The first time it sees what the second pair of eyes will see, and has the chance to be quicker.
         if self.running.load(SeqCst) && ["shape", "texture"].contains(&stage) && self.shown_to_itself.lock().unwrap().insert(stage.into()) {
             if stage == "shape" { self.part_planes().await }
-            let mut content = vec![words(format!("Before the {stage} goes: these are the pictures that a strict second pair of eyes is about to get: front, angle, side, back, then close-ups from top to bottom, front and angle. Look at every one as if you had not made it. What would you find fault with? Steps in an outline, a blunt tip, a gap, a part that hangs in the air, an empty area, paint that stops at a border, a side that was forgotten? Repair that now, then desk_submit again. If there is truly nothing, submit at once."))];
+            let mut content = vec![words(format!("Before the {stage} goes: these are the pictures that a strict second pair of eyes is about to get: front, angle, side, back, back at an angle, then close-ups from top to bottom, front and angle. Look at every one as if you had not made it. What would you find fault with? Steps in an outline, a blunt tip, a gap, a part that hangs in the air, an empty area, paint that stops at a border, a side that was forgotten? Repair that now, then desk_submit again. If there is truly nothing, submit at once."))];
             content.extend(crate::run::sights(self).await);
             return Ok(json!({ "content": content }));
         }
@@ -860,7 +861,7 @@ impl Session {
             self.dress().await;
             return Ok(text(format!("The {stage} is kept as a version. Ask the user what they think, or go on."), false));
         }
-        Ok(text(format!("The {stage} is handed in. Change nothing more and end your turn now with one short sentence. The answer comes as the next message."), false))
+        Ok(text(format!("The {stage} is handed in. Change nothing more and end your turn now with one short sentence. {}", if stage == "animation" { "If something is still wrong, the next message says so; if none comes, the model is finished." } else { "The answer comes as the next message." }), false))
     }
     /// Cubes that share a plane flicker in the game. A hair's breadth between them is enough, and nobody has to think of it.
     async fn part_planes(&self) {
@@ -1042,18 +1043,20 @@ never the one you hand in.
 
 0. **Design, when there is no picture.** You are the designer then, and this decides more than anything after it. Settle
    the idea in one sentence: whose it was, what happened to it, the one thing about it that a player would tell a friend.
-   Tell it with real things that are built, not with ornament: a skull that wears a hat and is the guard, a beast that bites
-   the blade, an anchor, a root that has grown around a shaft, a bell, a lantern. A plain blade on a plain hilt with a
-   special colour is the thing everybody has. Then draw with desk_design. We build large and make it small in the hand
+   ONE idea, told by one large figure or object that is part of how the thing is built: a head that is the guard, a beast
+   that bites the blade, a root grown around a shaft. A plain blade on a plain hilt with a special colour is the thing
+   everybody has. But it stays a weapon that is read in one second: the end that does the work takes half of the length
+   or more, is large, clear and nothing stands in front of it or is louder. Then draw with desk_design. We build large and make it small in the hand
    later, so that there is room for detail: a sword, staff, axe or bow 100 to 125 model pixels long, a dagger 60 to 80, a
    block 16, a creature in its true size.
    - three to five outlines that really differ: another main object, another rhythm, another balance
-   - one large figure or form to look at first, middle forms, then small things to find from near (teeth, rivets, a coin on a
-     chain, barnacles, a patch sewn on); one quiet area; something uneven that has a reason: a broken edge, something that
-     hangs on one side only, one tooth missing
-   - three or four materials that one can name, each with its own colour, one of the colours rare and bright
-   Redraw the best one richer, with its second layer of form as shapes of their own, and take it. From then on it is your
-   picture. "High detail", "detailed", "epic" and the like mean 300 to 450 cubes and every surface worked out.
+   - one thing to look at first, two or three others, each with air around it, and only then small things to find from near
+     (teeth, rivets, a nick, a patch sewn on). Six good ideas on one hilt are a heap: take out what nobody would miss
+   - something uneven that has a reason: a broken edge, something that hangs on one side only, one tooth missing
+   - three or four materials that stand apart at a glance (never brown beside brown, never two greys), and one rare bright
+     colour exactly where the story happens, large enough to be seen in an inventory slot
+   Redraw the best one: first clearer, then richer, with its second layer of form as shapes of their own, and take it. From then on it is your
+   picture. "High detail", "detailed", "epic" and the like mean every surface worked out, not more things on it.
    Names a thing or a scene you do not know for certain? Say so in the design's idea and keep to what the words say.
 1. **Look.** desk_task, then desk_references. Look long. Then desk_plan: the main parts, and the full request that a
    demanding customer would have written for this picture. This request decides the quality, so spend thought on it:
@@ -1062,7 +1065,7 @@ never the one you hand in.
    - what makes this one itself: the two or three things a person would name
    - materials with their colours, dark to light; where light falls; what glows; what would move
    - how much detail: go by the picture, not by a number a tool suggests. A rich weapon is detail showpiece in bb_brief with
-     limits.cubes 400; 200 to 480 cubes are right. A plain object stays plain.
+     limits.cubes 400; 250 to 500 cubes and plates are right. Far more make the texture coarser. A plain object stays plain.
    Something held is built 100 to 125 model pixels long, whatever a tool says about sizes (not when the target is plain Java:
    there it has to fit into 48).
    Where a tool or its guide says to ask or show the user: decide yourself, as a careful craftsman would.
@@ -1076,9 +1079,9 @@ never the one you hand in.
      blade from the hilt to the tip: edge, ridge, back. sheet('edge', bone, edge, ridge, 0.12, [1.7, 1.5, 0.1]) is the ground
      bevel, front and back; sheet('flat', bone, ridge, back, [1.7, 1.5, 0.1], [1, 0.9, 0.1]) the rest; holes: [bite, ..] for
      broken places; then rim('spine', bone, back, 0.5, [2, 1.8, 0.2]) closes the back and a rim 0.4 wide the edge.
-   - **Round things along a line** (grip, neck, horn, tentacle, root): tube(name, bone, [[x, y, z], ..], [radius, ..]). A
-     wrapped grip is 7 to 10 short tubes, each a little aslant, thick and thin by turns. Claws, tails, small horns:
-     claw(name, bone, [[x, y, z, width], ..]), with width 0.35 at the end, that is a point.
+   - **Round things along a line**: limb(name, bone, [[x, y, z], ..], [radius, .., 0]) for what grows and tapers (horn, root,
+     tentacle, tail, neck), smooth, without joints. tube(..) for grips and bars: a wrapped grip is 7 to 10 short tubes, each a
+     little aslant, thick and thin by turns. Very small claws: claw(name, bone, [[x, y, z, width], ..]).
    - **Bodies** (skull, head, hammer, pommel): box(name, bone, centre, [w, h, d], { x, y }) for the core, then large leaning
      slabs in front of it, slab(name, bone, [4 corners], thick, { centre }), for forehead, cheeks, jaw, brims, armour: few and
      large, flush with each other, and only then the small ones. Deep holes show the dark core. What is turned or faceted
@@ -1092,9 +1095,11 @@ never the one you hand in.
      cubes, never a row of finger joints. What bb_trace gives is a stair: not for these models.
    - Everything is deep as well as wide. Guards, rings and heads wrap around, they are no pictures glued on a plate. From the
      side it must be as worth looking at as from the front, and the back is finished too.
+   - The back is a back: the back of a head, of a hat, of a shield, neither a plain box nor the front once more.
    - Thick against thin, large against small. Parts stand in each other, nothing floats (but splinters that are meant to).
    A tool that asks for whole pixels, thicker cubes, fewer cubes or less depth there is wrong for these models.
    Left and right are the model's own: what stands left in the picture is its right side, +x.
+   With replace: true every bone you name in bones is emptied first: name only those whose cubes you send.
    With the target plain Java cubes turn by 22.5 and 45 degrees around one axis only: no sheet, plate, facet or tube then.
    Bones: one for every main part, with plain names, because the user points at them later.
    After every part desk_look from the front, the side and at an angle, and near with parts; now and then bb_match (picture and model side by
@@ -1115,6 +1120,8 @@ never the one you hand in.
    - then what tells the story: a seam sewn up again, a nick, a row of stitches, wear where a hand rubs. And light: vein(..)
      for cracks that glow, with dark along them and a shine on what is near
    - the first thing to look at has the strongest contrast; the large quiet areas stay quiet
+   A head, a skull, a figure made of several plates is ONE thing under one light: no edge line around each plate, its light
+   and its cracks run on over all of them.
    Small things are painted one by one too: every tooth, coin and rivet has a light side and a dark side.
    Then bb_match and desk_look from all sides and from near, repair the weakest place, and desk_submit texture.
 4. **Movement.** Small and smooth, what fits the thing: fire flickers, chains swing, a jaw opens a little, splinters float,

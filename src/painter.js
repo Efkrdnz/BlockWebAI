@@ -1,5 +1,8 @@
 // For desk_paint, behind helpers.js: what paints a surface as one thing. p is a pixel's place on the model.
-const hash = (x, y = 0, z = 0) => { const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
+const hash = (x, y = 0, z = 0) => {
+	if (Array.isArray(x)) [x, y = 0, z = 0] = x;
+	if (typeof x === 'string') x = [...x].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) % 9973, 7);
+	 const s = Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453; return s - Math.floor(s); };
 /** Smooth, 0 to 1. noise(p, 4): patches of about 4 model pixels; noise([p.y / 9, a], 1): stretched as you like. */
 const noise = (p, size = 4, seed = 0) => {
 	const [x, y, z] = (Array.isArray(p) ? [p[0], p[1] ?? 0, p[2] ?? 0] : [p.x, p.y, p.z]).map((v) => v / size);

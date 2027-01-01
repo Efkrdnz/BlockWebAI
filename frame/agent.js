@@ -3,7 +3,7 @@ import { corners, distance, dressUp, solids } from './look.js';
 import { brush } from './brush.js';
 import { glows, shine } from './glow.js';
 import { bones, flicker, pixels, texels } from './paint.js';
-import { clay, clips, trim, unpainted, unwrap } from './skin.js';
+import { clay, clips, effects, trim, unpainted, unwrap } from './skin.js';
 import { advance, film, isPlaying, motions, onPlaying, play, still, stop } from './motion.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -121,13 +121,19 @@ const api = {
 		if (project()) Project.saved = true;
 	},
 	/** Pictures from chosen angles without touching the user's camera. yaw 0 looks at the front (north). */
-	render: ({ yaws, pitch = 20, size = 512, type = 'image/png', paper, parts }) => still(() => {
+	render: ({ yaws, pitch = 20, size = 512, type = 'image/png', paper, parts, alone }) => still(() => {
 		const near = parts?.length && project() ? Cube.all.filter((cube) => [cube, ...bones(cube)].some((one) => parts.some((part) => one.name.toLowerCase() === part.toLowerCase() || handle(one) === part))) : null;
 		if (near && !near.length) throw new Error(`There is no bone or cube called ${parts.join(', ')}. Bones: ${Group.all.map(({ name }) => name).join(', ')}`);
 		const points = project() ? corners(near ? near.map(({ mesh }) => mesh) : solids()) : [];
 		if (!points.length) return [];
 		const shoot = camera(points, pitch, size, type, paper);
-		return yaws.map(shoot);
+		const away = near && alone ? solids().filter((mesh) => mesh.visible && !near.some((cube) => cube.mesh === mesh)) : [];
+		try {
+			for (const mesh of away) mesh.visible = false;
+			return yaws.map(shoot);
+		} finally {
+			for (const mesh of away) mesh.visible = true;
+		}
 	}),
 	/** For desk_paint. */
 	flicker: () => still(() => flicker()),
@@ -142,6 +148,7 @@ const api = {
 	},
 	/** Outlines by the names of the cubes they belong to. */
 	clips: (named) => clips(named),
+	effects: () => effects(),
 	cut: () => !!project() && Cube.all.some((cube) => cube.clip),
 	clay: () => still(() => (busy(), clay())),
 	unpainted: () => still(() => (project() ? unpainted() : [])),

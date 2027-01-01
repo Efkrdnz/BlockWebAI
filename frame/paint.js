@@ -3,7 +3,7 @@ export const MASK = /_(glowmask|eyes|emissive|e)$/;
 export const FACES = ['east', 'west', 'up', 'down', 'south', 'north'];
 export const bare = (name) => name.replace(/\.\w+$/, '');
 const handle = (item) => `${String(item.name).replace(/[^\w.-]+/g, '_')}~${item.uuid.replace(/-/g, '').slice(0, 6)}`;
-const MOST = 900_000;
+const MOST = 1_800_000;
 
 /** The textures that carry colours. */
 export const main = () => Texture.all.filter((texture) => !MASK.test(bare(texture.name)));
@@ -126,7 +126,12 @@ export function texels({ parts = [], now = false }) {
 	for (const cube of Cube.all) {
 		if (cube.visibility === false || cube.export === false) continue;
 		const above = bones(cube);
-		if (wanted.length && ![cube, ...above].filter(is).length) continue;
+		// '=head' is the head alone, without what hangs on it.
+		const own = above[0] && [above[0].name, handle(above[0])].map((name) => `=${name.toLowerCase()}`).find((name) => wanted.includes(name));
+		if (own) known.add(own);
+		if (wanted.length && !own && ![cube, ...above].filter(is).length) continue;
+		// A flame in front of the blade is no part of the blade.
+		if (cube.effect && !is(cube)) continue;
 		const matrix = inverse.clone().multiply(cube.mesh.matrixWorld), place = cube.mesh.geometry.attributes.position;
 		cubes.push([cube.name, above.map((bone) => bone.name)]);
 		FACES.forEach((side, i) => {

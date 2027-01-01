@@ -248,7 +248,7 @@ async fn near(session: &Session) -> Vec<Value> {
 }
 /// What the second look will see of the model, the way tools send pictures.
 pub async fn sights(session: &Session) -> Vec<Value> {
-    let mut all = sides(session, &[0, 40, 90, 180]).await;
+    let mut all = sides(session, &[0, 40, 90, 180, 215]).await;
     all.extend(near(session).await);
     all.into_iter().map(|one| json!({ "type": "image", "data": one["source"]["data"], "mimeType": one["source"]["media_type"] })).collect()
 }
@@ -359,8 +359,8 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
                 content.push(if part["type"] == "image" { message_picture(part) } else { words(measured(part["text"].as_str().unwrap_or(""), stage)) });
             }
         }
-        content.push(words("THE MODEL: front, at an angle, from the side, back:"));
-        content.extend(sides(session, &[0, 40, 90, 180]).await);
+        content.push(words("THE MODEL: front, at an angle, from the side, back, back at an angle:"));
+        content.extend(sides(session, &[0, 40, 90, 180, 215]).await);
         content.push(words("CLOSE-UPS from the front, then at an angle, top to bottom:"));
         content.extend(near(session).await);
         if stage == "animation" { content.extend(film(session).await) }
@@ -375,7 +375,7 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
     if !past.is_empty() { about.push(format!("Found in earlier rounds: {}. Say it again only if it is still plainly there.", past.join("; "))) }
     let what = match stage {
         "shape" => "This is the SHAPE, shown as plain clay: say nothing about colour or texture. Judge, in this order: does the outline agree with the picture, part by part (width, length, direction, where it is widest, missing hooks, points, claws)? Is the outline made well: smooth curves out of long turned cubes, or a staircase of little ones? claws that taper in one bend, or finger joints and crumbs? (A point ends in a cube about 0.35 wide: that is as sharp as cubes get, and small shoulders on the way to it are fine.) Is there real depth: a blade thick in the middle and thin at the edge, a round grip, a guard that wraps around, or flat plates stacked on each other? Loose bits, holes, parts that hang in the air?",
-        "texture" => "This is the TEXTURE. The shape is settled. Judge: do colours, contrast and materials agree with the picture? Does ONE drawing run on over all the cubes of a surface, or does every cube have its own frame, gradient or pattern, so that it looks chopped into blocks? Do veins, scales and cracks go on across the borders? Is there noise without meaning, blur, flat unpainted areas, a wrong side? Thin lines are meant to be thin: one or two texture pixels, broken only where the picture breaks them. Does what shines in the picture shine here?",
+        "texture" => "This is the TEXTURE. The shape is settled. Judge: seen small, do the main parts stand apart in colour and brightness, and is the accent bright and large enough to lead the eye? Is a head, skull or figure painted as one thing under one light, or is every plate of it outlined? Do colours, contrast and materials agree with the picture? Does ONE drawing run on over all the cubes of a surface, or does every cube have its own frame, gradient or pattern, so that it looks chopped into blocks? Do veins, scales and cracks go on across the borders? Is there noise without meaning, blur, flat unpainted areas, a wrong side? Thin lines are meant to be thin: one or two texture pixels, broken only where the picture breaks them. Does what shines in the picture shine here?",
         "animation" => "This is the FINISHED model with its movement (the last pictures are moments of it). Judge it as a whole beside the picture, the way a customer would on receiving it: anything that is still plainly wrong in shape, texture or movement: parts that come apart or cut through each other while moving, movement that is too large, jerky or pointless, light or lightning that covers what it should decorate. Small movement is right for a weapon or a tool: as long as something is alive, do not ask for more. Settled matters of taste stay settled.",
         _ => "This is a CHANGE to a finished model. The wish counts more than the picture. Judge only: is each wish done, clearly enough to be seen at first glance? Are the changed parts as well made as the rest: points still sharp, curves smooth, paint clean? Has anything else been damaged or altered?",
     };
@@ -413,7 +413,13 @@ async fn glance(session: &Session, png: &[u8], question: impl FnOnce(&str) -> St
 fn advice(answer: &Value) -> Option<String> {
     Some(answer["improve"].as_array()?.iter().filter_map(Value::as_str).take(6).map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))
 }
-const TASTE: &str = "What makes such a piece worth paying for: it is plainly what was asked for and known at a glance in the slot; it tells a story that fits the words (whose it was, what happened to it), and the story is told by real objects and figures that are part of the build, not by ornament; there is one thing to look at first, then a second and a third layer to discover from near; several materials that one can name; something uneven that has a reason. Against it count: an outline like a hundred others, a plain blade on a plain hilt, everything mirrored and evenly spaced, all parts the same size, thin sticks with a blob at the end, empty areas that look unfinished.";
+const TASTE: &str = "What makes such a piece worth paying for, in this order:
+1. Read in one second, also as a black outline and in the slot: it is plainly what was asked for, and plainly a thing one fights, works or plays with. The end that does the work (blade, head, bow) is large, clear and unobstructed; nothing beside it is louder.
+2. One idea that a player would tell a friend, told by one large figure or object that is part of how the thing is built, not laid on top of it.
+3. Order: one thing to look at first, two or three others after it, each with air around it, then small things to find from near. What could be left out without loss is clutter and counts against it, however well made it is.
+4. Colours: three or four materials that stand apart at a glance, two that touch are never alike; one rare bright accent exactly where the story happens, large enough to be seen in the slot.
+5. Something uneven that has a reason; the back thought through like the front.
+Against it count: an outline like a hundred others, a plain blade on a plain hilt, a heap of good ideas that compete, parts that hide each other, brown beside brown, everything evenly spaced, thin sticks with a blob at the end, empty areas that look unfinished.";
 /// Which of several ideas somebody would pick who sees them for the first time, and what would make it better.
 pub async fn choose(session: &Session, sheet: &[u8], names: &[String]) -> Option<String> {
     let answer = glance(session, sheet, |wish| format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{wish}".
@@ -421,7 +427,7 @@ Above are designs for it, from left to right: {}. Each in colour, as a black out
 
 {TASTE}
 
-Pick the one with the most in it. Then say how to make it clearly better and richer: what to add that carries the story, proportions, large against small forms, the first thing to look at, direction, colour and contrast.
+Pick the one you would recognise and want at first sight. Then say how to make it clearly better: what to leave out or make smaller, what to make larger, the one thing to look at first, air between the parts, and only then what is missing in detail, in colour and in contrast.
 
 Answer with nothing but this JSON:
 {{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., five at most"]}}"#, names.join(", "))).await?;

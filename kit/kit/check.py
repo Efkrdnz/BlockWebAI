@@ -55,7 +55,7 @@ def paint_notes():
             a = view.CACHE.get((b.id, f, 0)); a = b.picture(f) if a is None else a; s = a[..., 3] > 0
             if s.sum() < 260: continue
             col = a[..., 0].astype(int) * 65536 + a[..., 1].astype(int) * 256 + a[..., 2]; n = len(np.unique(col[s])); nm = b.name.rstrip('0123456789_fbab'); ar = int(s.sum())
-            if n < 3: flat[nm] = flat.get(nm, 0) + ar
+            if n < 3 and not nm.endswith('_rim'): flat[nm] = flat.get(nm, 0) + ar
             l = a[..., :3].astype(float) @ (.3, .59, .11); i = l[1:-1, 1:-1]; e = np.minimum.reduce([np.abs(i - l[:-2, 1:-1]), np.abs(i - l[2:, 1:-1]), np.abs(i - l[1:-1, :-2]), np.abs(i - l[1:-1, 2:])]); q = ((e > 12) & s[1:-1, 1:-1]).sum() / max(1, s.sum())
             if q > .17: loud[nm] = max(loud.get(nm, 0), q)
     if flat: k = sorted(flat, key=flat.get, reverse=True)[:3]; out.append('bare faces (one or two colours on a large area): ' + ', '.join(k) + '. Give them a material, or a line, a wear mark')

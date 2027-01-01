@@ -1,6 +1,6 @@
 # 3. Idle, swing, effects
 
-Write at the end of `weapon.py`. Turns in degrees; axis 'w' = in the picture, 'u' = roll.
+Write at the end of `weapon.py`. Turns in degrees; axis 'w' (the usual one) = in the picture, 'u' = roll.
 ```python
 i = idle(6)                                   # the whole weapon breathes: 1 to 2 degrees, calm
 i.sway('charm', 6)                            # a loose part, a little late

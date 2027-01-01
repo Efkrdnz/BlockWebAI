@@ -4,13 +4,13 @@ Axes: **u** along the weapon (tip to the right), **v** up in the picture, **w** 
 
 Order: big body, blade or head, guard, grip and pommel, then `look NAME --clay`. It must already look good without paint: clear cut faces, thick and thin. Then paint, then small things.
 
-## Pieces (name first; paint = a material, a ramp name or your own function)
+## Pieces (name first; paint, rim, crease = a material, a ramp name or your own function)
 | | |
 |---|---|
 | `blade(name, edge, back, bevel, flat, ridge=.42, thick=2.2, rim='S', spine=None, double=False)` | real cut blade. edge, back: points from root to the SAME tip point, smoothed. bevel, flat: paint below and above the ridge. Broken teeth: `nicks=poly(..)\|poly(..)` |
 | `carve(name, outline, levels, paint, rim='G', crease='G')` | thick body with facets: skulls, axe heads, guards. Outline without holes (holes: `plate`, or build round them). levels `[(0,.5),(1.5,2.2),('s.5',3)]` = (inwards, half depth); `'s.5'` shrinks to the middle |
 | `plate(name, shape, thick, paint, rim='G', rw=.5)` | flat piece with a solid clean border |
-| `loft(name, points3d, r, paint, sides=6, rings=8, ridge=None)` | horns, roots, tentacles, curved hafts. r: number, list or `lambda s:` |
+| `loft(name, points3d, r, paint, sides=6, rings=8, ridge=None)` | horns, roots, tentacles, curved hafts. r = RADIUS (a `stroke` has its full width): number, list or `lambda s:` |
 | `turned(name, [(u,r),...], paint, sides=8, flat=1)` | grips, pommels, collars on the axis |
 | `ring(name, (u,v), r, width, depth, paint, rim='G', a0=0, a1=360)` | ring or arc, one drawing, no brick look |
 | `rail(name, points, width, depth, paint, taper=lambda t:1-t)` | raised line along a curve: mouldings, vines, inlays |

@@ -28,10 +28,11 @@ def doctor(a=None):
     print('\n'.join(bad) if bad else f'all there. Python {sys.version.split()[0]}'); return bad
 def load(n):
     """runs weapons/n/weapon.py; mistakes come back short"""
-    from kit import core, fx, motion, view; core.reset(); fx._clear(); motion.ANIMS.clear(); view.CACHE.clear(); p = folder(n) / 'weapon.py'; src = p.read_text(encoding='utf-8'); g = {'__name__': 'weapon', '__file__': str(p)}
+    from kit import core, fx, motion, view; core.reset(); fx._clear(); motion.ANIMS.clear(); view.CACHE.clear(); p = folder(n) / 'weapon.py'; src = p.read_text(encoding='utf-8'); g = {'__name__': 'weapon', '__file__': str(p)}; sys.modules.pop('sketch', None); sys.path[:] = [str(p.parent)] + [x for x in sys.path if not x.startswith(str(HERE / 'weapons'))]
     try: exec(compile(src, str(p), 'exec'), g)
     except Exception as e: trouble(e, p)
     if not core.BOXES: stop('weapon.py builds nothing yet')
+    core.part()
     return view
 def trouble(e, p):
     import traceback; tb = [f for f in traceback.extract_tb(e.__traceback__) if os.path.samefile(f.filename, p)] if not isinstance(e, SyntaxError) else []; stop(f'{type(e).__name__}: {e}' + (f'\n  line {tb[-1].lineno}: {tb[-1].line[:200]}' if tb else f'\n  line {getattr(e, "lineno", "?")}'))

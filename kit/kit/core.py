@@ -42,7 +42,7 @@ class Box:
     def __init__(s, name, c, a, b, size, paint, faces=None, live=False, grid=True, k=1., extra=None, bone=None, flat=False):
         s.name, s.c, s.size, s.bone = name, np.asarray(c, float), np.maximum(np.asarray(size, float), 0), bone or CUR[0]; s.paint = as_paint(paint); s.k = k; s.extra = extra; s.flat = flat
         if s.bone not in BONES: raise ValueError(f'{name}: no bone {s.bone}. Call weapon(...) first')
-        s.warp = None; s.faces, s.live, s.grid, s.id = faces, live, grid, len(BOXES); s.uv = {}; s.sw = size[0] > size[1]; s.turn(a, b); s.dim = np.array([size[0], size[1], size[2]] if s.sw else [size[1], size[0], size[2]], float); BOXES.append(s)
+        s.warp = None; s.lift = np.zeros(3); s.faces, s.live, s.grid, s.id = faces, live, grid, len(BOXES); s.uv = {}; s.sw = size[0] > size[1]; s.turn(a, b); s.dim = np.array([size[0], size[1], size[2]] if s.sw else [size[1], size[0], size[2]], float); BOXES.append(s)
     def turn(s, a, b): a = unit(a); b = np.asarray(b, float); b = unit(b - a * (a @ b)); s.a, s.b = a, b; Y, X = (model(b), model(a)) if s.sw else (model(a), model(b)); s.R = np.stack([X, Y, np.cross(X, Y)], 1)
     def euler(s):
         R = s.R
@@ -61,12 +61,12 @@ class Box:
     def layout(s, f):
         n, r, dn = map(np.array, FACES[f]); w = abs(r) @ s.dim; h = abs(dn) @ s.dim; D = CFG['dens'] * s.k; W, H = w * D, h * D; pu = pv = 0.
         if s.grid and np.allclose(np.abs(s.R).max(0), 1, atol=1e-6):          # straight pieces share one pixel grid
-            corner = model(s.c) + s.R @ (s.dim / 2 * n - r * w / 2 - dn * h / 2); R, E = s.R @ r, s.R @ dn; g = corner * D; pu = ((g @ np.abs(R)) * np.sign(R.sum())) % 1; pv = ((g @ np.abs(E)) * np.sign(E.sum())) % 1; pu = 0 if pu > 1 - 1e-4 or pu < 1e-4 else pu; pv = 0 if pv > 1 - 1e-4 or pv < 1e-4 else pv
+            corner = model(s.c - s.lift) + s.R @ (s.dim / 2 * n - r * w / 2 - dn * h / 2); R, E = s.R @ r, s.R @ dn; g = corner * D; pu = ((g @ np.abs(R)) * np.sign(R.sum())) % 1; pv = ((g @ np.abs(E)) * np.sign(E.sum())) % 1; pu = 0 if pu > 1 - 1e-4 or pu < 1e-4 else pu; pv = 0 if pv > 1 - 1e-4 or pv < 1e-4 else pv
         return W, H, pu, pv, max(1, math.ceil(W + pu - 1e-4)), max(1, math.ceil(H + pv - 1e-4))
     def picture(s, f, t=0.):
         n, r, dn = map(np.array, FACES[f]); w = abs(r) @ s.dim; h = abs(dn) @ s.dim; W, H, pu, pv, cw, ch = s.layout(f); D = CFG['dens'] * s.k
         x = np.clip(np.arange(cw) + .5 - pu, min(.02, W / 2), max(W - .02, W / 2)) / D; y = np.clip(np.arange(ch) + .5 - pv, min(.02, H / 2), max(H - .02, H / 2)) / D; X, Y = np.meshgrid(x, y); loc = s.dim / 2 * n + (X - w / 2)[..., None] * r + (Y - h / 2)[..., None] * dn
-        P = unmodel(model(s.c) + loc @ s.R.T); L = np.stack([loc[..., 0], loc[..., 1], loc[..., 2]] if s.sw else [loc[..., 1], loc[..., 0], loc[..., 2]], -1); nn = s.normal(f)
+        P = unmodel(model(s.c - s.lift) + loc @ s.R.T); L = np.stack([loc[..., 0], loc[..., 1], loc[..., 2]] if s.sw else [loc[..., 1], loc[..., 0], loc[..., 2]], -1); nn = s.normal(f)
         if s.warp: P = s.warp(P)
         if s.flat and nn[2] < 0: nn = -nn                                     # both sides of a thin sheet share one picture, or they flicker
         q = Q(P, L, nn, s.size, t, f); q.box = s
@@ -112,6 +112,37 @@ def as_paint(p):
     if not callable(p): raise ValueError('paint has to be a function of q, or the name of a ramp')
     return p
 # ------------------------------------------------------------------ pieces
+def _shared(a, b):
+    """area that two convex outlines in a plane share"""
+    o = [tuple(p) for p in a]
+    for i in range(len(b)):
+        p, q = b[i - 1], b[i]; s = lambda z: (q[0] - p[0]) * (z[1] - p[1]) - (q[1] - p[1]) * (z[0] - p[0]); n = []
+        for j in range(len(o)):
+            x, y = o[j - 1], o[j]; sx, sy = s(x), s(y)
+            if (sx >= 0) != (sy >= 0): t = sx / (sx - sy); n.append((x[0] + (y[0] - x[0]) * t, x[1] + (y[1] - x[1]) * t))
+            if sy >= 0: n.append(y)
+        o = n
+        if len(o) < 3: return 0.
+    return abs(sum(o[i - 1][0] * o[i][1] - o[i][0] * o[i - 1][1] for i in range(len(o)))) / 2
+def part(gap=.02):
+    """two faces in one plane flicker in the game: the smaller one comes forward by a hair, which nobody sees"""
+    planes = {}
+    for b in BOXES:
+        for f in b.visible():
+            n, r, d = (b.R @ np.array(x, float) for x in FACES[f]); w, h = (np.abs(np.array(x)) @ b.dim / 2 for x in FACES[f][1:]); i = [k for k in range(3) if FACES[f][0][k]][0]
+            if w * h > .1: planes.setdefault(tuple(np.rint(n * 50).astype(int)), []).append((b, n, r, d, w, h, model(b.c) + n * b.dim[i] / 2))
+    for F in planes.values():
+        if len(F) < 2: continue
+        C = np.array([f[6] for f in F]); far = C @ F[0][1]; reach = np.array([math.hypot(f[4], f[5]) for f in F]); near_ = np.triu(np.abs(far[:, None] - far) < .3, 1) & (np.linalg.norm(C[:, None] - C[None], axis=-1) < reach[:, None] + reach)
+        for i, j in zip(*np.nonzero(near_)):
+            (A, n, r, d, w, h, _), (B, m, r2, d2, w2, h2, _) = F[i], F[j]
+            if A is B or n @ m < .99999: continue
+            ca, cb = C[i] + model(A.lift), C[j] + model(B.lift)
+            if abs((cb - ca) @ n) > .01: continue
+            q = [(x * w, y * h) for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; z = [cb - ca + r2 * x * w2 + d2 * y * h2 for x, y in ((-1, -1), (1, -1), (1, 1), (-1, 1))]; z = [(float(v @ r), float(v @ d)) for v in z]
+            if sum(z[k - 1][0] * z[k][1] - z[k][0] * z[k - 1][1] for k in range(4)) < 0: z = z[::-1]
+            if _shared(z, q) < .3: continue
+            S = A if w * h < w2 * h2 else B; v = unmodel(n) * gap; S.lift = S.lift + v; S.c = S.c + v
 def _grid(lo, hi, g, d): s = 1 / d; return np.floor((lo + g) / s + 1e-6) * s - g, np.ceil((hi + g) / s - 1e-6) * s - g
 def facet(name, pts, paint, out=None, along=(1, 0, 0), grow=.4, live=False, k=1., extra=None, both=False):
     """a flat drawn piece through 3D corner points (u, v, w), cut to its outline by the texture. out = the way it looks; both: seen from both sides"""
@@ -185,7 +216,7 @@ def inset(pts, d):
     return np.array(o)
 def _inside(p, o):
     """every corner of p inside o, and no side of it turned round"""
-    d = lambda z: np.roll(z, -1, 0) - z; a, b = d(o), d(p); return bool((np.sum(a * b, 1) > -.05 * np.hypot(*a.T)).all() and (poly(o).sdf(p[:, 0], p[:, 1]) > -.05).all())
+    d = lambda z: np.roll(z, -1, 0) - z; a, b = d(o), d(p); return bool((np.sum(a * b, 1) > -.8 * np.hypot(*a.T)).all() and (poly(o).sdf(p[:, 0], p[:, 1]) > -.05).all())
 def carve(name, outline_, levels, paint, rim=None, rw=.4, top=None, back=True, w=0, centre=None, grow=.45, live=False, k=1., crease=None):
     """a body carved from the front, like a skull, an axe head, a shield: rings of corners, each further in and higher, joined by flat cut faces. The back is its mirror image.
     levels = [(0, half depth at the outline), (inset, half depth), ...]; an inset between 0 and 1 written as 's.7' scales towards the centre instead. top = paint of the last, flat face. crease = ramp or paint for slim strips on the ridges"""
@@ -278,7 +309,11 @@ def ring(name, c, r, width, depth, paint, rim=None, rw=.35, a0=0, a1=360, n=None
                 if x and not ((z[:, 0] * x > -width) & (z[:, 1] * y > -width)).any(): continue
             b = Box(f'{name}_{"f" if sg > 0 else "b"}{x}{y}', (x * h / 2, y * h / 2, sg * depth / 2), (1, 0, 0), (0, 1, 0), ((h, h, 0) if x else (2 * h, 2 * h, 0)), f, faces=('north', 'south'), live=live, k=k, extra=ex); b.only((0, 0, sg))
     for j, (L, sd) in enumerate(zip(lim, (1, -1))): rail(f'{name}_rim{j + 1}', L, rw, depth + .1, rim if rim is not None else paint, tol=0, side=sd if a1 > a0 else -sd)
-    place(i0, frame(axis), (0, 0, 0), C, keep=False)
+    M = frame(axis); place(i0, M, (0, 0, 0), C, keep=False)
+    def whole(old):                                                          # measured round its own centre, painted in the place on the weapon
+        def ex3(q): old and old(q); q.u, q.v, q.w = np.moveaxis(np.stack([q.u, q.v, q.w], -1) @ M.T + C, -1, 0)
+        return ex3
+    for b in BOXES[i0:]: b.extra = whole(b.extra)
 def frame(n, up=(0, 1, 0)):
     """turn that brings the drawing's face from the viewer to n"""
     n = unit(n); v = np.asarray(up, float); v = v - n * (v @ n); v = unit(v) if np.linalg.norm(v) > 1e-3 else unit(np.cross(n, [1, 0, 0])); return np.stack([np.cross(v, n), v, n], 1)

@@ -473,6 +473,10 @@ impl Session {
             }
         }
     }
+    /// As long as this is held nothing that happens in Blockbench is written down.
+    pub async fn aside(&self) -> tokio::sync::MutexGuard<'_, ()> { self.keeping.lock().await }
+    /// What happened meanwhile never was.
+    pub fn forget(&self) { *self.dirty.lock().unwrap() = None }
     /// Writes the model down if it changed since the last time. Answers with the version that holds it.
     async fn keep(&self) -> Option<u32> {
         let _one = self.keeping.lock().await;
@@ -902,7 +906,9 @@ impl Session {
     }
     /// Cubes that share a plane flicker in the game. A hair's breadth between them is enough, and nobody has to think of it.
     async fn part_planes(&self) {
-        if self.by_file() { return }
+        if !self.by_file() { self.part_planes_now().await }
+    }
+    pub async fn part_planes_now(&self) {
         for _ in 0..2 {
             let Ok(found) = self.act("flicker", json!([])).await else { return };
             let change: Vec<Value> = found["lift"].as_array().into_iter().flatten().take(400).map(|one| json!({ "ref": one["cube"], "inflate": one["inflate"] })).collect();

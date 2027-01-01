@@ -35,7 +35,12 @@ pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite
     let n = session.current().ok_or_else(|| t("error.noModel"))?;
     // While an AI works, Blockbench holds its unfinished model.
     if session.running.load(std::sync::atomic::Ordering::SeqCst) { return Err(t("error.stillWorking")) }
-    session.load(&session.version(n)?).await?;
+    let content = session.version(n)?;
+    session.load(&content).await?;
+    // One made from a file stays as its file made it, so this is done for the game only.
+    let filed = crate::kit::recipe(&content).is_some();
+    let aside = if filed { Some(session.aside().await) } else { None };
+    if filed { session.part_planes_now().await }
     session.open_engine(Some(folder))?;
     let mut args = json!({ "folder": crate::door::outside(folder), "name": name_of(name), "overwrite": overwrite });
     if made.java() && ["item", "block"].contains(&made.kind.as_str()) { args["kind"] = made.kind.clone().into() }
@@ -53,6 +58,11 @@ pub async fn export(session: &Arc<Session>, name: &str, folder: &Path, overwrite
         result = session.tool("bb_export", args).await;
     }
     let _ = session.open_engine(None);
+    if filed {
+        session.load(&content).await?;
+        session.forget();
+    }
+    drop(aside);
     let result = result?;
     let said = words(&result);
     if result["isError"] == true {

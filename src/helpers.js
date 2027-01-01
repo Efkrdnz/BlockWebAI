@@ -15,10 +15,11 @@ const V = {
 const grid = (middle, bottom, scale = 1) => ([column, row, ...rest]) => [near((middle - column) * scale), near((bottom - row) * scale), ...rest];
 /** A cube around `centre` with its own x and y axis. size: along x, y and the third. */
 function turned(name, bone, centre, x, y, size) {
-	const z = V.cross(x, y), degrees = 180 / Math.PI;
+	const z = V.cross(x, y), degrees = 180 / Math.PI, pole = Math.abs(x[2]) > 0.99999;
 	return {
 		name, bone, size: size.map(near), from: centre.map((v, i) => near(v - size[i] / 2)), pivot: centre.map(near),
-		rotation: [Math.atan2(y[2], z[2]), Math.asin(Math.max(-1, Math.min(1, -x[2]))), Math.atan2(x[1], x[0])].map((angle) => near(angle * degrees)),
+		// Straight towards the viewer two of the angles turn the same way: then one of them does all of it.
+		rotation: (pole ? [Math.atan2(-Math.sign(x[2]) * y[0], y[1]), -Math.sign(x[2]) * Math.PI / 2, 0] : [Math.atan2(y[2], z[2]), Math.asin(-x[2]), Math.atan2(x[1], x[0])]).map((angle) => near(angle * degrees)),
 	};
 }
 /** A bar from a to b. `face`: where its depth points, the front if left out. over: how far it goes on at both ends. */
@@ -180,6 +181,64 @@ const sweep = (points, widths, parts = 5) => {
 /** The right half from bottom to top becomes the whole. */
 const mirrored = (half) => [...half, ...half.filter(([x]) => x > 0.001).map(([x, y, ...more]) => [-x, y, ...more]).reverse()];
 const disc = ([x, y], radius, count = 24) => Array.from({ length: count }, (_, i) => [near(x + Math.cos((i / count) * 2 * Math.PI) * radius), near(y + Math.sin((i / count) * 2 * Math.PI) * radius)]);
+const __along = (value) => { const list = typeof value === 'function' ? value : [value].flat(); return typeof list === 'function' ? list : (t) => { if (list.length < 2) return list[0]; const k = Math.min(0.99999, Math.max(0, t)) * (list.length - 1), n = Math.floor(k); return list[n] + (list[n + 1] - list[n]) * (k - n); }; };
+/** n points at equal distances along a line. */
+const spaced = (points, n) => {
+	const at = [0];
+	for (let i = 1; i < points.length; i++) at.push(at[i - 1] + V.len(V.sub(points[i], points[i - 1])));
+	let k = 0;
+	return Array.from({ length: n }, (_, i) => { const s = (at.at(-1) * i) / (n - 1); while (k < points.length - 2 && at[k + 1] < s) k++; const t = Math.min(1, Math.max(0, (s - at[k]) / (at[k + 1] - at[k] || 1))); return points[k].map((v, j) => v + (points[k + 1][j] - v) * t); });
+};
+/** A flat cube in the plane o, x, y from which the outlines are cut, in the coordinates of that plane. Its drawn side looks along -(x × y). */
+function __cut(name, bone, o, x, y, outlines) {
+	const [xs, ys] = [0, 1].map((i) => outlines[0].points.map((p) => p[i])), [l, r, b, t] = [Math.min(...xs) - 0.05, Math.max(...xs) + 0.05, Math.min(...ys) - 0.05, Math.max(...ys) + 0.05], c = [(l + r) / 2, (b + t) / 2];
+	return { ...turned(name, bone, o.map((v, i) => v + x[i] * c[0] + y[i] * c[1]), x, y, [r - l, t - b, 0]), clip: outlines.map(({ points, out }) => ({ points: points.map((p) => [near(p[0] - c[0]), near(p[1] - c[1])]), ...(out ? { out } : {}) })) };
+}
+/** One flat piece with exactly this outline, sharp to the pixel. At depth z, or with plane: { o, x, y } anywhere in space. holes: outlines that are cut out. It is thin: give things that are seen from the side two of them and a rim between. */
+function plate(name, bone, outline, { z = 0, plane = { o: [0, 0, z], x: [1, 0, 0], y: [0, 1, 0] }, holes = [] } = {}) {
+	return [__cut(name, bone, plane.o, V.unit(plane.x), V.unit(plane.y), [{ points: outline }, ...holes.map((points) => ({ points, out: true }))])];
+}
+/**
+ * The ground face of a blade: a skin between two lines, front and back, in flat pieces that lean. za, zb: half the thickness
+ * along a and along b, a number, a list from start to end, or t => number. outline: only what lies in it stays. holes: bites.
+ */
+function sheet(name, bone, a, b, za, zb, { parts = 6, outline, holes = [], sides = [-1, 1] } = {}) {
+	const fine = 8, [A, B] = [a, b].map((line) => spaced(line.map((p) => p.slice(0, 2)), parts * fine + 1)), [ha, hb] = [__along(za), __along(zb)], out = [];
+	for (let i = 0; i < parts; i++) {
+		const [p, q] = [A, B].map((line) => line.slice(i * fine, (i + 1) * fine + 1)), cell = [...p, ...[...q].reverse()];
+		if (Math.abs(area(cell)) < 0.05) continue;
+		const all = [...p.map((v, k) => [...v, ha((i + k / fine) / parts)]), ...q.map((v, k) => [...v, hb((i + k / fine) / parts)])], m = [0, 1, 2].map((k) => all.reduce((sum, v) => sum + v[k], 0) / all.length);
+		// The plane that fits these points best: z = m + gx (x - mx) + gy (y - my).
+		let [xx, xy, yy, xz, yz] = [0, 0, 0, 0, 0];
+		for (const v of all) { const [dx, dy, dz] = V.sub(v, m); xx += dx * dx; xy += dx * dy; yy += dy * dy; xz += dx * dz; yz += dy * dz; }
+		const det = xx * yy - xy * xy || 1e-9, [gx, gy] = [(xz * yy - yz * xy) / det, (yz * xx - xz * xy) / det], grown = shrink(cell, -0.14);
+		for (const side of sides) {
+			const on = ([x, y]) => [x, y, side * (m[2] + gx * (x - m[0]) + gy * (y - m[1]))], o = on(m), way = V.unit(V.sub(on(p.at(-1)), on(p[0])));
+			// The drawn side looks outwards.
+			const normal = V.unit([-gx * side, -gy * side, 1].map((v) => v * side)), y = V.unit(V.sub(V.sub([0, 1, 0], V.mul(normal, normal[1])), [0, 0, 0])), lean = Math.abs(V.dot(way, y)) > 0.3 ? V.mul(way, Math.sign(V.dot(way, y))) : y, x = V.unit(V.cross(normal, lean));
+			const local = (points) => points.map((v) => { const d = V.sub(on(v), o); return [V.dot(d, x), V.dot(d, lean)]; });
+			out.push(__cut(`${name}_${side < 0 ? 'front' : 'back'}_${i + 1}`, bone, o, x, lean, [{ points: local(grown) }, ...(outline ? [{ points: local(outline) }] : []), ...holes.map((points) => ({ points: local(points), out: true }))]));
+		}
+	}
+	return out;
+}
+/** A narrow band of cubes along a line: closes the edge of plates and sheets. width across the line in the picture, depth from front to back; numbers, lists or t => number. */
+function rim(name, bone, points, width, depth, { parts = 1, z = 0 } = {}) {
+	const line = parts > 1 ? smooth(points.map(([x, y]) => [x, y, 0]), parts) : points, [w, d] = [__along(width), __along(depth)], n = line.length - 1;
+	return line.slice(1).map((b, i) => between(`${name}_${i + 1}`, bone, [line[i][0], line[i][1], z], [b[0], b[1], z], w((i + 0.5) / n), d((i + 0.5) / n) + (i % 2) * 0.03, { over: 0.06 }));
+}
+/** Something round along points [x, y, z]: a grip, a neck, a horn, a tentacle. radius: a number, a list from start to end, or t => number. sides: 3 gives six corners, 4 eight. */
+function tube(name, bone, points, radius, { sides = 3, parts = 2, over = 0.06 } = {}) {
+	const line = points.length > 2 ? smooth(points, parts) : points, r = __along(radius), n = line.length - 1, out = [];
+	line.slice(1).forEach((b, i) => {
+		const a = line[i], y = V.unit(V.sub(b, a)), side = V.unit(V.cross(y, Math.abs(y[2]) > 0.9 ? [1, 0, 0] : [0, 0, 1])), face = V.cross(side, y), R = r((i + 0.5) / n);
+		for (let k = 0; k < sides; k++) {
+			const angle = (Math.PI * k) / sides, turnedTo = V.add(V.mul(face, Math.cos(angle)), V.mul(side, Math.sin(angle)));
+			out.push(between(`${name}_${i + 1}${'abcdef'[k]}`, bone, a, b, 2 * R * Math.tan(Math.PI / 2 / sides), 2 * R, { over: over + k * 0.012 + (i % 2) * 0.006, face: turnedTo }));
+		}
+	});
+	return out;
+}
 /** Steps for bb_paint in the same coordinates, on over all cubes of a bone, both sides and the edges. */
 const line = (on, points, color, width = 0.5, more = {}) => ({ op: 'line', on, points, color, width, side: 'front', both: true, walls: true, space: 'model', ...more });
 const patch = (on, points, color, more = {}) => ({ op: 'area', on, points, color, side: 'front', both: true, walls: true, space: 'model', ...more });

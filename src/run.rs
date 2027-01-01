@@ -237,6 +237,21 @@ async fn sides(session: &Session, yaws: &[i32]) -> Vec<Value> {
 fn picture(png: &[u8]) -> Value {
     json!({ "type": "image", "source": { "type": "base64", "media_type": "image/png", "data": to_base64(png) } })
 }
+/// Three pieces from the front and three at an angle, from near.
+async fn near(session: &Session) -> Vec<Value> {
+    let mut all = vec![];
+    for yaw in [0, 40] {
+        let large = session.act("render", json!([{ "yaws": [yaw], "pitch": if yaw == 0 { 0 } else { 28 }, "size": 2000, "type": "image/png" }])).await.unwrap_or_default();
+        if let Some(png) = large[0].as_str().and_then(from_url) { all.extend(pieces(&png).iter().map(|piece| picture(piece))) }
+    }
+    all
+}
+/// What the second look will see of the model, the way tools send pictures.
+pub async fn sights(session: &Session) -> Vec<Value> {
+    let mut all = sides(session, &[0, 40, 90, 180]).await;
+    all.extend(near(session).await);
+    all.into_iter().map(|one| json!({ "type": "image", "data": one["source"]["data"], "mimeType": one["source"]["media_type"] })).collect()
+}
 /// From the way tools send pictures to the way messages carry them.
 fn message_picture(part: &Value) -> Value {
     json!({ "type": "image", "source": { "type": "base64", "media_type": part["mimeType"], "data": part["data"] } })
@@ -283,6 +298,7 @@ async fn judge(session: &Arc<Session>, handed_in: &Submission, before: &[Value])
         return Ok(None);
     }
     session.pass(stage).await;
+    let laid = if stage == "shape" { session.lay_out().await } else { String::new() };
     let next = STAGES.get(rank(stage) + 1).copied();
     session.set(|work| {
         work.approved.insert(stage.into(), now());
@@ -305,7 +321,7 @@ async fn judge(session: &Arc<Session>, handed_in: &Submission, before: &[Value])
         session.app.attention(session, "asking");
         return Ok(None);
     }
-    Ok(Some(format!("The {stage} stands. Go on with the {next}.")))
+    Ok(Some(format!("The {stage} stands. Go on with the {next}.{laid}")))
 }
 
 /// The second pair of eyes: a fresh conversation that has never seen how the model came about, only what came of it.
@@ -343,10 +359,7 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         content.push(words("THE MODEL: front, at an angle, from the side, back:"));
         content.extend(sides(session, &[0, 40, 90, 180]).await);
         content.push(words("CLOSE-UPS from the front, then at an angle, top to bottom:"));
-        for yaw in [0, 40] {
-            let large = session.act("render", json!([{ "yaws": [yaw], "pitch": if yaw == 0 { 0 } else { 28 }, "size": 2000, "type": "image/png" }])).await.unwrap_or_default();
-            if let Some(png) = large[0].as_str().and_then(from_url) { content.extend(pieces(&png).iter().map(|piece| picture(piece))) }
-        }
+        content.extend(near(session).await);
         if stage == "animation" { content.extend(film(session).await) }
     }
     if content.iter().filter(|part| part["type"] == "image").count() < 2 { return Ok(vec![]) }
@@ -363,7 +376,7 @@ async fn look(session: &Arc<Session>, handed_in: &Submission, before: &[Value]) 
         "animation" => "This is the FINISHED model with its movement (the last pictures are moments of it). Judge it as a whole beside the picture, the way a customer would on receiving it: anything that is still plainly wrong in shape, texture or movement: parts that come apart or cut through each other while moving, movement that is too large, jerky or pointless, light or lightning that covers what it should decorate. Small movement is right for a weapon or a tool: as long as something is alive, do not ask for more. Settled matters of taste stay settled.",
         _ => "This is a CHANGE to a finished model. The wish counts more than the picture. Judge only: is each wish done, clearly enough to be seen at first glance? Are the changed parts as well made as the rest: points still sharp, curves smooth, paint clean? Has anything else been damaged or altered?",
     };
-    content.push(words(format!(r#"You are the art director of a studio that makes Minecraft models, and you see this piece for the first time. It is built from cubes, up to about 300 of them, turned freely, with pixel textures: do not ask for what cubes cannot do.
+    content.push(words(format!(r#"You are the art director of a studio that makes Minecraft models, and you see this piece for the first time. It is built from cubes and cut-out plates, up to about 500 of them, turned freely, with pixel textures: do not ask for what cubes cannot do.
 {}
 
 {what}
@@ -386,22 +399,43 @@ Answer with nothing but this JSON:
         _ => Ok(vec![]),
     }
 }
-/// Which of several ideas somebody would pick who sees them for the first time, and what would make it better.
-pub async fn choose(session: &Session, sheet: &[u8], names: &[String]) -> Option<String> {
+/// One question with a picture to somebody who has seen nothing of it before.
+async fn glance(session: &Session, png: &[u8], question: impl FnOnce(&str) -> String) -> Option<Value> {
     let (brief, name) = session.desk(|desk| (desk.data.brief.clone(), desk.data.name.clone())).ok()?;
     let mut talk = Talk::start(&session.app, None, "").ok()?;
-    talk.say(vec![picture(sheet), words(format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{}".
+    talk.say(vec![picture(png), words(question(if brief.trim().is_empty() { &name } else { &brief }))]).await;
+    let Turn::Done(answer) = talk.turn(None).await else { return None };
+    claude::object(&answer)
+}
+fn advice(answer: &Value) -> Option<String> {
+    Some(answer["improve"].as_array()?.iter().filter_map(Value::as_str).take(6).map(|line| format!("- {line}")).collect::<Vec<_>>().join("\n"))
+}
+const TASTE: &str = "What makes such a piece worth paying for: it is plainly what was asked for and known at a glance in the slot; it tells a story that fits the words (whose it was, what happened to it), and the story is told by real objects and figures that are part of the build, not by ornament; there is one thing to look at first, then a second and a third layer to discover from near; several materials that one can name; something uneven that has a reason. Against it count: an outline like a hundred others, a plain blade on a plain hilt, everything mirrored and evenly spaced, all parts the same size, thin sticks with a blob at the end, empty areas that look unfinished.";
+/// Which of several ideas somebody would pick who sees them for the first time, and what would make it better.
+pub async fn choose(session: &Session, sheet: &[u8], names: &[String]) -> Option<String> {
+    let answer = glance(session, sheet, |wish| format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{wish}".
 Above are designs for it, from left to right: {}. Each in colour, as a black outline, and as it would look in an inventory slot (small, and enlarged). They are flat sketches: judge the design, not the drawing.
 
-Pick the one that is plainly what the customer asked for, is known at a glance in the slot, and has one clear idea that is not the first thing everybody would think of. Against it count: an outline like a hundred others, ornament without reason, everything mirrored and evenly spaced, all parts the same size, thin sticks with a blob at the end, more than three main colours, no quiet place for the eye.
-Then say how to make that one clearly better: proportions, large against small forms, one focal point, a broken or uneven place, direction, colour and contrast.
+{TASTE}
+
+Pick the one with the most in it. Then say how to make it clearly better and richer: what to add that carries the story, proportions, large against small forms, the first thing to look at, direction, colour and contrast.
 
 Answer with nothing but this JSON:
-{{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., four at most"]}}"#, if brief.trim().is_empty() { &name } else { &brief }, names.join(", ")))]).await;
-    let Turn::Done(answer) = talk.turn(None).await else { return None };
-    let answer = claude::object(&answer)?;
-    let improve: Vec<String> = answer["improve"].as_array()?.iter().filter_map(Value::as_str).take(5).map(|line| format!("- {line}")).collect();
-    Some(format!("A second pair of eyes, which sees them for the first time, would take {}: {}\nWhat would make it better:\n{}", answer["best"].as_str()?, answer["why"].as_str().unwrap_or(""), improve.join("\n")))
+{{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., five at most"]}}"#, names.join(", "))).await?;
+    Some(format!("A second pair of eyes, which sees them for the first time, would take {}: {}\nWhat would make it better:\n{}", answer["best"].as_str()?, answer["why"].as_str().unwrap_or(""), advice(&answer)?))
+}
+/// The one that was chosen, drawn again: is it ready to be built?
+pub async fn better(session: &Session, drawing: &[u8]) -> Option<String> {
+    let answer = glance(session, drawing, |wish| format!(r#"You are the art director of a studio whose Minecraft models players pay for. The customer wrote: "{wish}".
+Above is the design for it: in colour, as a black outline, and as it would look in an inventory slot. It is a flat sketch from which the modeller builds: judge the design, not the drawing.
+
+{TASTE}
+
+Is this ready to be built, or what would still make it clearly better? Name only what matters, with sizes or proportions.
+
+Answer with nothing but this JSON:
+{{"ready": true or false, "improve": ["..., four at most, empty when it is ready"]}}"#)).await?;
+    Some(if answer["ready"] == true { "A second pair of eyes finds it ready to be built.".into() } else { format!("A second pair of eyes would still change:\n{}", advice(&answer)?) })
 }
 /// Six moments of how it moves. Not evenly spread: a texture that repeats each second would look frozen.
 async fn film(session: &Session) -> Vec<Value> {

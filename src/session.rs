@@ -85,6 +85,8 @@ pub struct Session {
     submitted: Mutex<Option<Submission>>,
     /// The model has been laid beside the picture since it last changed.
     matched: AtomicBool,
+    /// The stages whose pictures the AI has been shown before handing in.
+    shown_to_itself: Mutex<std::collections::HashSet<String>>,
     /// How often a second pair of eyes has looked at ideas.
     sketched: AtomicU32,
     /// What the AI has defined for its scripts, see script.rs.
@@ -138,7 +140,7 @@ impl Session {
             app: app.clone(), desk: desk.data.id.clone(), slot: slot.into(), id: format!("{}.{slot}", desk.data.id), folder, key: secret(), history: Mutex::new(history),
             live: Mutex::new(Live { blockbench: "none", ai: "off", checking: false, windowless: false, tool: None, facts: Value::Null, problem: None, model: String::new() }),
             host: Mutex::new(None), terminal: Arc::default(), dirty: Mutex::new(None), stirred: Notify::new(), keeping: Default::default(), unread: Mutex::default(), closed: AtomicBool::new(false),
-            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
+            holders: AtomicUsize::new(0), expert: Mutex::new(None), running: AtomicBool::new(false), halt: Notify::new(), film: Mutex::new(None), film_halt: Notify::new(), submitted: Mutex::new(None), matched: AtomicBool::new(false), sketched: AtomicU32::new(0), shown_to_itself: Mutex::default(), library: Mutex::default(), refused: AtomicU32::new(0), roots: Mutex::default(),
         });
         tokio::spawn(session.clone().keeper());
         Ok(session)
@@ -502,7 +504,7 @@ impl Session {
     // ---- called by this session's AI
 
     /// Every tool call passes here, so that the desk knows what is happening and keeps the stages in order.
-    pub async fn call(self: &Arc<Self>, name: &str, args: Value, writes: bool) -> Value {
+    pub async fn call(self: &Arc<Self>, name: &str, mut args: Value, writes: bool) -> Value {
         match name {
             "desk_task" => return self.task().unwrap_or_else(|problem| text(problem, true)),
             "desk_references" => return self.references(args["ref"].as_str()).unwrap_or_else(|problem| text(problem, true)),
@@ -527,6 +529,15 @@ impl Session {
         if name == "desk_paint" { return self.paint(&args).await }
         let Some(frame) = self.frame() else { return text("Blockbench is not open. It runs in the BlockWebAI window, which was closed. End your turn.", true) };
         let label = args["label"].as_str().map(str::to_string);
+        let (java, shaping) = self.work(|work| (work.job.made.java(), work.stage == "shape" && !work.job.finished)).unwrap_or((true, false));
+        // The outlines of flat pieces are the desk's own: the engine knows boxes.
+        let mut cuts = serde_json::Map::new();
+        if name == "bb_build" { for cube in args["cubes"].as_array_mut().into_iter().flatten() { if let Some(clip) = cube.as_object_mut().and_then(|cube| cube.remove("clip")) { cuts.insert(cube["name"].as_str().unwrap_or("").into(), clip); } } }
+        if !cuts.is_empty() && java { return text("plate and sheet are cut out of flat pieces that lean freely, and plain Java turns cubes by 22.5 and 45 degrees around one axis only. Build this one from boxes.", true) }
+        if name == "bb_look" && args["show"] == "clay" && self.act("cut", json!([])).await.is_ok_and(|cut| cut == true) { if let Some(args) = args.as_object_mut() { args.remove("show"); } }
+        if !java && !shaping && (name == "bb_uv" || name == "bb_texture" && args["action"] == "create") && let Ok(skin) = self.act("unwrap", json!([{}])).await && (!skin.is_null() || self.act("facts", json!([])).await.is_ok_and(|facts| number(&facts, "textures") > 0)) {
+            return text("The texture is laid out already, every face with a place of its own, and new cubes get theirs by themselves. Paint with desk_paint.", false);
+        }
         self.live.lock().unwrap().tool = Some(json!({ "name": name, "label": label, "since": now() }));
         self.changed();
         let mut result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
@@ -537,6 +548,14 @@ impl Session {
             result = frame.ask(json!({ "call": { "name": name, "args": args } }), Duration::from_secs(170)).await;
         }
         let ok = result.as_ref().is_ok_and(|result| result["isError"] != true);
+        if writes && ok && !java {
+            if !cuts.is_empty() { let _ = self.act("clips", json!([cuts])).await; }
+            if shaping { let _ = self.act("clay", json!([])).await; } else {
+                let _ = self.act("unwrap", json!([{ "kind": self.kind() }])).await;
+                if ["bb_paint", "bb_skin"].contains(&name) { let _ = self.act("trim", json!([])).await; }
+            }
+            if let Ok(result) = &mut result { for part in result["content"].as_array_mut().into_iter().flatten() { if let Some(said) = part["text"].as_str().map(quieter) { part["text"] = said.into() } } }
+        }
         self.live.lock().unwrap().tool = None;
         // Notes, ramps and the hand it lies in change nothing that the picture shows.
         let quiet = ["bb_waive", "bb_brief", "bb_reference", "bb_target", "bb_palette", "bb_display"].contains(&name);
@@ -563,6 +582,20 @@ impl Session {
         let news = std::mem::take(&mut *self.unread.lock().unwrap());
         if !news.is_empty() && let Some(content) = result["content"].as_array_mut() { content.insert(0, words(format!("FROM THE USER:\n- {}", news.join("\n- ")))) }
         result
+    }
+    fn kind(&self) -> String {
+        self.job(|job| job.made.kind.clone()).ok().filter(|kind| !kind.is_empty()).unwrap_or_else(|| "item".into())
+    }
+    /// The form stands: one fine texture for all of it. What to tell the AI about it.
+    pub async fn lay_out(&self) -> String {
+        if self.job(|job| job.made.java()).unwrap_or(true) { return String::new() }
+        match self.act("unwrap", json!([{ "kind": self.kind(), "again": true }])).await {
+            Ok(skin) if !skin.is_null() => {
+                let _ = self.act("trim", json!([])).await;
+                format!(" The texture is laid out: {} x {}, {} pixels to a model pixel, every face with a place of its own, nothing painted yet. Your outlines in the library are still there.", skin["wide"], skin["tall"], skin["fine"])
+            }
+            _ => String::new(),
+        }
     }
     /// Does Blockbench still do what it is told? The page may be alive while the engine's part in it waits for ever.
     async fn answers(&self, frame: &Frame) -> bool {
@@ -643,15 +676,19 @@ impl Session {
         });
         text("ok", false)
     }
+    /// What stands in Blockbench, for a script that asks for it.
+    async fn with_model(&self, library: String, code: &str) -> String {
+        if !library.contains("model.") && !code.contains("model.") { return library }
+        let now = if self.frame().is_some() { self.act("compile", json!([])).await.ok() } else { None };
+        let now = now.and_then(|now| serde_json::from_str::<Value>(now["content"].as_str()?).ok()).unwrap_or_default();
+        format!("const model = {};\n{library}", outline(&now))
+    }
     /// Runs what the AI has calculated and hands the result to a tool.
     async fn script(self: &Arc<Self>, args: &Value) -> Value {
         if let Some(library) = args["library"].as_str() { *self.library.lock().unwrap() = library.into() }
         let (mut library, code) = (self.library.lock().unwrap().clone(), args["code"].as_str().unwrap_or("").to_string());
-        if library.contains("model.") || code.contains("model.") {
-            let now = if self.frame().is_some() { self.act("compile", json!([])).await.ok() } else { None };
-            let now = now.and_then(|now| serde_json::from_str::<Value>(now["content"].as_str()?).ok()).unwrap_or_default();
-            library = format!("const model = {};\n{library}", outline(&now));
-        }
+        if let Err(problem) = crate::script::fits(&library, &code) { return text(problem, true) }
+        library = self.with_model(library, &code).await;
         // A script may not take the whole program with it, however deep it goes.
         let (say, heard) = tokio::sync::oneshot::channel();
         let _ = std::thread::Builder::new().stack_size(32 << 20).spawn(move || say.send(crate::script::run(&library, &code)));
@@ -712,6 +749,17 @@ impl Session {
                 content.push(shown(&item.0, 1400));
                 return Ok(json!({ "content": content }));
             }
+            if designs.len() < 3 && self.sketched.load(SeqCst) > 0 {
+                for one in &designs {
+                    let picture = design::png(design::sheet(std::slice::from_ref(one)));
+                    content.push(json!({ "type": "image", "data": to_base64(&picture), "mimeType": "image/png" }));
+                    let quick = self.job(|job| job.quick)?;
+                    let judged = if !quick && self.sketched.fetch_add(1, SeqCst) < 4 { crate::run::better(self, &picture).await } else { None };
+                    if let Some(judged) = judged { content.push(words(judged)) }
+                }
+                content.push(words("Nothing is settled yet. Draw it again, or send it with take."));
+                return Ok(json!({ "content": content }));
+            }
             if designs.len() < 3 { return Err("Three ideas at least, that differ in their outline and not only in ornament. To keep one of them: take, with its name.".into()) }
             let sheet = design::png(design::sheet(&designs));
             let names: Vec<String> = designs.iter().map(|design| design.name.clone()).collect();
@@ -739,14 +787,11 @@ impl Session {
         result.unwrap_or_else(|problem| text(problem, true))
     }
     async fn painted(self: &Arc<Self>, args: &Value, library: String, code: String, label: &str) -> Answer {
-        let texels = self.act("texels", json!([{ "parts": args["parts"].as_array().cloned().unwrap_or_default(), "now": code.contains("now") || library.contains(".now") }])).await?;
-        let (say, heard) = tokio::sync::oneshot::channel();
-        let _ = std::thread::Builder::new().stack_size(32 << 20).spawn(move || say.send(crate::script::paint(&library, &code, &texels)));
-        let (value, printed) = match timeout(Duration::from_secs(100), heard).await {
-            Ok(Ok(result)) => result?,
-            _ => return Err("That took longer than 100 seconds. Paint fewer parts at once, or measure the distance to fewer points.".into()),
-        };
-        self.act("pixels", json!([{ "label": if label.is_empty() { "Paint" } else { label }, "faces": value["faces"], "glow": if number(&value, "shines") > 0 { value["glow"].clone() } else { Value::Null } }])).await?;
+        crate::script::fits(&library, &code)?;
+        let library = self.with_model(library, &code).await;
+        let frame = self.frame().ok_or_else(|| t("error.blockbenchClosed"))?;
+        let value = frame.ask(json!({ "act": "paint", "args": [{ "start": crate::script::painter(), "library": library, "code": code, "parts": args["parts"].as_array().cloned().unwrap_or_default(), "now": code.contains("now") || library.contains(".now"), "label": if label.is_empty() { "Paint" } else { label }, "kind": self.kind() }] }), Duration::from_secs(160)).await?;
+        let printed = value["printed"].as_str().unwrap_or("").to_string();
         self.matched.store(false, SeqCst);
         self.soil("ai", if label.is_empty() { "@step.bb_paint".to_string() } else { label.into() });
         let mut content = vec![words(format!("{}{} pixels painted in {} colours{}. Below: front, at an angle, back{}. Look for a pattern that breaks off at the border of a cube, for grain without meaning and for parts that run into each other.", if printed.is_empty() { String::new() } else { format!("{printed}\n") }, number(&value, "painted"), number(&value, "colours"), match number(&value, "shines") { 0 => String::new(), n => format!(", {n} of them glow") }, if args["close"].is_string() { ", and that part from near" } else { "" }))];
@@ -769,6 +814,13 @@ impl Session {
         let picture = self.desk(|desk| desk.data.refs.iter().any(|item| item.kind != "model"))?;
         if picture && stage == "shape" && !self.matched.load(SeqCst) && self.refused.fetch_add(1, SeqCst) < 2 {
             return Err("Not yet: the model has changed since you last laid it beside the picture. Call bb_match (bb_reference first if you have not), look at both, and repair every difference that a person would notice, large ones first: width, length, direction of each part, missing hooks and points. Look also at how the outline is made: no steps where the picture is smooth, nothing loose. Then hand it in.".into());
+        }
+        // The first time it sees what the second pair of eyes will see, and has the chance to be quicker.
+        if self.running.load(SeqCst) && ["shape", "texture"].contains(&stage) && self.shown_to_itself.lock().unwrap().insert(stage.into()) {
+            if stage == "shape" { self.part_planes().await }
+            let mut content = vec![words(format!("Before the {stage} goes: these are the pictures that a strict second pair of eyes is about to get: front, angle, side, back, then close-ups from top to bottom, front and angle. Look at every one as if you had not made it. What would you find fault with? Steps in an outline, a blunt tip, a gap, a part that hangs in the air, an empty area, paint that stops at a border, a side that was forgotten? Repair that now, then desk_submit again. If there is truly nothing, submit at once."))];
+            content.extend(crate::run::sights(self).await);
+            return Ok(json!({ "content": content }));
         }
         if stage == "texture" && number(&facts, "textures") == 0 { return Err("Nothing is painted yet: bb_uv pack, bb_texture create, then desk_paint.".into()) }
         if stage == "shape" || stage == "change" { self.part_planes().await }
@@ -881,6 +933,17 @@ fn shown_url(url: &str) -> Option<Value> {
     Some(json!({ "type": "image", "data": data, "mimeType": head }))
 }
 /// A picture for the AI, not larger than it can use.
+/// What the engine says about a model, without the remarks that do not hold for finely built ones: thin and turned cubes are
+/// what these are made of, the texture is laid out here, and faces in one plane are parted when the form is handed in.
+fn quieter(said: &str) -> String {
+    const NOISE: [&str; 9] = ["geo.subpixel", "geo.budget", "geo.odd_angle", "geo.zfight", "uv.", "tex.density", "tex.unpainted", "flat.edge_on", "geo.thick"];
+    let mut lines: Vec<&str> = said.lines().filter(|line| {
+        let line = line.trim_start();
+        !["[tell] ", "[note] "].iter().filter_map(|mark| line.strip_prefix(mark)).any(|rest| NOISE.iter().any(|noise| rest.starts_with(noise))) && !line.starts_with("Fixed: ")
+    }).collect();
+    if lines.last() == Some(&"New findings:") { lines.pop(); }
+    lines.join("\n")
+}
 pub fn shown(path: &std::path::Path, limit: u32) -> Value {
     let picture = image::ImageReader::open(path).ok().and_then(|reader| reader.with_guessed_format().ok()).and_then(|reader| reader.decode().ok());
     let Some(mut picture) = picture else { return json!({ "type": "text", "text": "(open the file with bb_reference to see it)" }) };

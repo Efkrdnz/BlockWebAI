@@ -1,12 +1,14 @@
 // What a painter needs to know of every pixel, and the brush for what the desk's script answers.
-const MASK = /_(glowmask|eyes|emissive|e)$/;
-const FACES = ['east', 'west', 'up', 'down', 'south', 'north'];
-const bare = (name) => name.replace(/\.\w+$/, '');
+export const MASK = /_(glowmask|eyes|emissive|e)$/;
+export const FACES = ['east', 'west', 'up', 'down', 'south', 'north'];
+export const bare = (name) => name.replace(/\.\w+$/, '');
 const handle = (item) => `${String(item.name).replace(/[^\w.-]+/g, '_')}~${item.uuid.replace(/-/g, '').slice(0, 6)}`;
-const MOST = 160_000;
+const MOST = 900_000;
 
+/** The textures that carry colours. */
+export const main = () => Texture.all.filter((texture) => !MASK.test(bare(texture.name)));
 /** The bones a cube hangs from, nearest first. */
-function bones(cube) {
+export function bones(cube) {
 	const out = [];
 	for (let parent = cube.parent; parent && parent !== 'root'; parent = parent.parent) out.push(parent);
 	return out;
@@ -19,12 +21,12 @@ function corners(face, texture) {
 	for (let turn = face.rotation ?? 0; turn > 0; turn -= 90) uv = [uv[2], uv[0], uv[3], uv[1]];
 	return uv;
 }
-/** All cubes as turned boxes, found quickly by place. */
-function solids(root) {
+/** Turned boxes, found quickly by place. */
+export function solids(root, all = Cube.all) {
 	const cell = 4, shelves = new Map(), inverse = root.matrixWorld.clone().invert();
-	for (const cube of Cube.all) {
+	for (const cube of all) {
 		// A plane hides nothing.
-		if (cube.visibility === false || cube.export === false || cube.size().some((side) => side + 2 * cube.inflate < 0.02)) continue;
+		if (cube.clip || cube.visibility === false || cube.export === false || cube.size().some((side) => side + 2 * cube.inflate < 0.02)) continue;
 		const box = cube.mesh.geometry.boundingBox ?? (cube.mesh.geometry.computeBoundingBox(), cube.mesh.geometry.boundingBox);
 		const there = inverse.clone().multiply(cube.mesh.matrixWorld);
 		const solid = { cube, box, back: there.clone().invert() }, hull = box.clone().applyMatrix4(there);
@@ -68,10 +70,10 @@ export function flicker() {
 	root.updateMatrixWorld(true);
 	const within = solids(root), inverse = root.matrixWorld.clone().invert(), planes = new Map(), pairs = new Map();
 	for (const cube of Cube.all) {
-		if (cube.visibility === false || cube.export === false) continue;
+		// A drawn outline carries the same drawing as its neighbour: nothing to see.
+		if (cube.clip || cube.visibility === false || cube.export === false) continue;
 		const matrix = inverse.clone().multiply(cube.mesh.matrixWorld), place = cube.mesh.geometry.attributes.position;
 		FACES.forEach((side, i) => {
-			if (cube.faces[side]?.texture === null) return;
 			const p = [0, 1, 3, 2].map((j) => new THREE.Vector3().fromBufferAttribute(place, i * 4 + j).applyMatrix4(matrix));
 			const normal = p[3].clone().sub(p[0]).cross(p[1].clone().sub(p[0]));
 			if (normal.lengthSq() < 1e-6) return;
@@ -115,7 +117,7 @@ export function texels({ parts = [], now = false }) {
 	const root = Project.model_3d;
 	root.updateMatrixWorld(true);
 	const within = solids(root), inverse = root.matrixWorld.clone().invert();
-	const textures = Texture.all.filter((texture) => !MASK.test(bare(texture.name)));
+	const textures = main();
 	if (!textures.length) throw new Error('There is no texture yet: bb_uv pack, then bb_texture create, then paint.');
 	const known = new Set(), wanted = parts.map((part) => part.toLowerCase());
 	const is = (item) => [item.name.toLowerCase(), handle(item).toLowerCase()].some((name) => wanted.includes(name) && known.add(name));
@@ -131,6 +133,9 @@ export function texels({ parts = [], now = false }) {
 			const face = cube.faces[side], texture = face?.texture !== null && face?.getTexture();
 			const t = textures.indexOf(texture);
 			if (t < 0) return;
+			// A flat cube is one drawing, seen from both sides.
+			const thin = Math.abs(cube.size(2) + 2 * (cube.inflate || 0)) < 0.011;
+			if (thin && side !== 'north') return;
 			const p = [0, 1, 2, 3].map((j) => new THREE.Vector3().fromBufferAttribute(place, i * 4 + j).applyMatrix4(matrix)), uv = corners(face, texture);
 			const [a, b, c, d] = [uv[1][0] - uv[0][0], uv[2][0] - uv[0][0], uv[1][1] - uv[0][1], uv[2][1] - uv[0][1]], size = a * d - b * c;
 			const [right, down] = [p[1].clone().sub(p[0]), p[2].clone().sub(p[0])];
@@ -155,6 +160,10 @@ export function texels({ parts = [], now = false }) {
 				nooks += deep;
 			}
 			const out = { c: cubes.length - 1, f: side, t, x, y, w, h, u: [u1, u2, v1, v2], o: origin.toArray(), a: across.toArray(), b: along.toArray(), n: n.toArray(), s: nooks };
+			if (cube.clip) {
+				const [wide, tall] = [cube.size(0), cube.size(1)];
+				out.cut = { outlines: JSON.parse(cube.clip), x: [wide / 2 + (uv[0][0] / (uv[1][0] - uv[0][0])) * wide, -wide / (uv[1][0] - uv[0][0])], y: [tall / 2 + (uv[0][1] / (uv[2][1] - uv[0][1])) * tall, -tall / (uv[2][1] - uv[0][1])] };
+			}
 			if (now) out.now = Array.from(new Uint32Array(texture.ctx.getImageData(x, y, w, h).data.buffer), (rgba) => rgba >>> 0);
 			faces.push(out);
 		});
@@ -169,16 +178,12 @@ export function texels({ parts = [], now = false }) {
  * Puts colours on: for each face of `texels` a list of numbers, red + green * 256 + blue * 65536 + alpha * 16777216, null for
  * what stays, frame after frame. glow: the same places as 0 and 1. One undo step, in the AI's name.
  */
-export function pixels({ label, faces, glow }) {
-	const core = window.__bbmcp, textures = Texture.all.filter((texture) => !MASK.test(bare(texture.name)));
+export async function pixels({ label, faces, glow }) {
+	const textures = main();
 	const touched = [...new Set(faces.map(({ t }) => textures[t]))], suffix = Format.id === 'geckolib_model' ? '_glowmask' : Format.id === 'modded_entity' ? '_eyes' : '_emissive';
 	const maskOf = (texture) => Texture.all.find((other) => bare(other.name) === bare(texture.name) + suffix);
-	const { journal } = core, last = journal.current().entries.findLast(({ actor }) => actor === 'ai');
-	// The engine counts what changes during a call as the AI's and not as the user's.
-	core.emit('call', { phase: 'start' });
-	try {
-		const before = touched.flatMap((texture) => [texture, maskOf(texture)]).filter(Boolean);
-		Undo.initEdit({ textures: before, bitmap: true });
+	const before = touched.flatMap((texture) => [texture, maskOf(texture)]).filter(Boolean);
+	await asAi(label, { textures: before, bitmap: true }, () => {
 		const after = [...before];
 		for (const texture of touched) {
 			const t = textures.indexOf(texture), mine = faces.map((face, i) => [face, i]).filter(([face]) => face.t === t);
@@ -213,12 +218,30 @@ export function pixels({ label, faces, glow }) {
 			}
 			if (mask) mark(mask, (value, i, k) => (glow?.[i]?.[k] ? value : 0));
 		}
-		Undo.finishEdit(`AI: ${label}`, { textures: after, bitmap: true });
+		return { textures: after };
+	});
+	return { textures: touched.map((texture) => texture.name) };
+}
+/** One undo step in the AI's name. The engine counts what changes during a call as the AI's and not as the user's, and a texture is only settled when its picture has been loaded. */
+export async function asAi(label, before, change) {
+	const core = window.__bbmcp, { journal } = core, last = journal.current().entries.findLast(({ actor }) => actor === 'ai');
+	// Whoever hears of a finished edit first puts it down to the user. So nobody hears of it before it is written down.
+	const { dispatchEvent } = Blockbench, held = [];
+	Blockbench.dispatchEvent = (name, data) => (name === 'finished_edit' ? held.push(data) : dispatchEvent.call(Blockbench, name, data));
+	core.emit('call', { phase: 'start' });
+	try {
+		Undo.initEdit(before);
+		const after = change();
+		Undo.finishEdit(`AI: ${label}`, { ...before, ...after });
+		await new Promise((resolve) => setTimeout(resolve, 60));
+		await Promise.all((after.textures ?? []).map((texture) => texture.img.decode?.().catch(() => {})));
+		await new Promise((resolve) => setTimeout(resolve, 60));
 		journal.record({ actor: 'ai', client: last?.client && { id: last.client }, label, textures: 'all' });
 	} finally {
+		Blockbench.dispatchEvent = dispatchEvent;
+		for (const data of held) dispatchEvent.call(Blockbench, 'finished_edit', data);
 		core.emit('call', { phase: 'end' });
 	}
-	return { textures: touched.map((texture) => texture.name) };
 }
 /** Turns a face of several frames into one tall face, for which the rows between two frames stay as they are. */
 function spread({ w, h, frames }, values, texture) {

@@ -8,6 +8,8 @@ const noise = (p, size = 4, seed = 0) => {
 	for (let n = 0; n < 8; n++) sum += hash(i + (n & 1) + seed * 17, j + (n >> 1 & 1), k + (n >> 2)) * (n & 1 ? a : 1 - a) * (n & 2 ? b : 1 - b) * (n & 4 ? c : 1 - c);
 	return sum;
 };
+/** Wherever a pixel is wanted, [x, y] or [x, y, z] will do as well. */
+const __place = (p) => (Array.isArray(p) ? { x: p[0], y: p[1] ?? 0, z: p[2] ?? 0 } : p);
 const clamp = (v, low = 0, high = 1) => Math.min(high, Math.max(low, v));
 /** Colours dark to light. The answer takes 0 to 1 and gives one of them, never something between: pixel art. */
 const ramp = (...colors) => (colors = colors.flat(), (k) => colors[Math.round(clamp(k) * (colors.length - 1))]);
@@ -17,7 +19,8 @@ const mix = (a, b, k) => { const [p, q] = [__rgb(a), __rgb(b)]; return '#' + p.m
 const path = (points, { curve = 0 } = {}) => {
 	const line = curve ? smooth(points, curve) : points, flat = line[0].length < 3, at = [0];
 	for (let i = 1; i < line.length; i++) at.push(at[i - 1] + V.len(V.sub(line[i], line[i - 1])));
-	return (p) => {
+	return (q) => {
+		const p = __place(q);
 		let best = 1e18, s = 0, side = 1, turn = 0;
 		for (let i = 0; i + 1 < line.length; i++) {
 			const a = line[i], b = line[i + 1], dx = b[0] - a[0], dy = b[1] - a[1], dz = flat ? 0 : b[2] - a[2];
@@ -31,7 +34,7 @@ const path = (points, { curve = 0 } = {}) => {
 	};
 };
 /** How far inside an outline [[x, y], ..] a pixel lies: 0 on the edge, more towards the middle, negative outside. */
-const depthIn = (outline) => { const rim = path([...outline, outline[0]].map((q) => q.slice(0, 2))); return (p) => rim(p).d * (inside([p.x, p.y], outline) ? 1 : -1); };
+const depthIn = (outline) => { const rim = path([...outline, outline[0]].map((q) => q.slice(0, 2))); return (at) => { const p = __place(at); return rim(p).d * (inside([p.x, p.y], outline) ? 1 : -1); }; };
 /** Broken into uneven cells, as crystal, dry earth, scales, cobble. stretch: [x, y, z]. id 0 to 1 is the same all over a cell, rim is the distance to its border. */
 const cells = (size, { seed = 0, stretch = [1, 1, 1] } = {}) => (p) => {
 	const q = (Array.isArray(p) ? [p[0], p[1] ?? 0, p[2] ?? 0] : [p.x, p.y, p.z]).map((v, i) => v / size / stretch[i]), base = q.map(Math.floor);
@@ -48,7 +51,7 @@ const scales = (long, wide) => (s, a) => {
 	const row = Math.floor(s / long), odd = row & 1 ? 0.5 : 0, c = a / wide + odd, x = (c - Math.floor(c)) * 2 - 1, y = s / long - row, low = Math.abs(x) ** 2 * 0.55;
 	return y < low ? { id: hash(row - 1, Math.floor(a / wide + 0.5 - odd)), tip: clamp(1 - low + y), rim: true } : { id: hash(row, Math.floor(c)), tip: clamp((y - low) / (1 - low)) * 0.8, rim: y - low < 0.12 };
 };
-/** Light on a pixel, 0 to 1, from the upper left in front, darker in nooks. rough: patches of brush strokes. */
+/** Light on a pixel, 0 to 1, from the upper left, on the back as on the front, darker in nooks. rough: patches of brush strokes. */
 const lit = (p, { rough = 0.1, size = 5 } = {}) => clamp(p.light - p.deep * 0.45 + (rough ? (noise(p, size) - 0.5) * 2 * rough : 0));
 
 const __number = new Map();
@@ -68,13 +71,13 @@ const __paint = (make, { cubes, faces, frames }) => {
 	let shines = 0, painted = 0;
 	for (const face of faces) {
 		const [x1, x2, y1, y2] = face.u, px = [], shine = [], [name, bones] = cubes[face.c], limit = (v, low, high) => Math.min(Math.max(v, low + 0.02), Math.max(high - 0.02, low + 0.02));
-		Object.assign(p, { nx: face.n[0], ny: face.n[1], nz: face.n[2], light: clamp(0.5 + 0.55 * V.dot(face.n, L)), cube: name, bone: bones[0] ?? '', bones, face: face.f, w: face.w, h: face.h });
+		Object.assign(p, { nx: face.n[0], ny: face.n[1], nz: face.n[2], light: clamp(0.5 + 0.55 * V.dot([face.n[0], face.n[1], -Math.abs(face.n[2])], L)), cube: name, bone: bones[0] ?? '', bones, face: face.f, w: face.w, h: face.h });
 		for (let frame = 0; frame < frames; frame++) for (let i = 0; i < face.w * face.h; i++) {
-			if (face.s[i] === 'x') { px.push(null); shine.push(0); continue; }
 			if (frame >= moves) { px.push(px[i]); shine.push(shine[i]); continue; }
 			const column = i % face.w, row = (i - column) / face.w, u = limit(face.x + column + 0.5, x1, x2), v = limit(face.y + row + 0.5, y1, y2);
 			p.x = face.o[0] + face.a[0] * u + face.b[0] * v; p.y = face.o[1] + face.a[1] * u + face.b[1] * v; p.z = face.o[2] + face.a[2] * u + face.b[2] * v;
-			p.u = column; p.v = row; p.deep = face.s[i] / 4; p.frame = frame; p.phase = frame / frames;
+			if (face.cut && !face.cut.outlines.every(({ points, out }) => inside([face.cut.x[0] + face.cut.x[1] * u, face.cut.y[0] + face.cut.y[1] * v], points) !== !!out)) { px.push(0); shine.push(0); continue; }
+			p.u = column; p.v = row; p.deep = face.s[i] === 'x' ? 1 : face.s[i] / 4; p.frame = frame; p.phase = frame / frames;
 			if (face.now) { const c = face.now[i]; p.now = [c % 256, Math.floor(c / 256) % 256, Math.floor(c / 65536) % 256, Math.floor(c / 16777216)]; }
 			const c = make(p), full = c && typeof c === 'object' && !Array.isArray(c), value = __colour(full ? c.color : c);
 			px.push(value); shine.push(full && c.glow ? 1 : 0);
@@ -83,6 +86,6 @@ const __paint = (make, { cubes, faces, frames }) => {
 		out.push({ t: face.t, x: face.x, y: face.y, w: face.w, h: face.h, frames, px });
 		glow.push(shine);
 	}
-	if (!painted) throw new Error('The function gave no colour for any pixel.');
+	if (!painted) throw new Error('The function gave no colour for any of ' + out.reduce((sum, { px }) => sum + px.length, 0) + ' pixels: it answered null or nothing everywhere.');
 	return { faces: out, glow, painted, colours: colours.size, shines };
 };

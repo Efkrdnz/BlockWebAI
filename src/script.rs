@@ -9,6 +9,9 @@ const HELPERS: &str = include_str!("helpers.js");
 /// Noise, colour ramps, distance to lines and outlines, scales and cells: how a painter covers a whole blade at once.
 const PAINTER: &str = include_str!("painter.js");
 const LONGEST: usize = 60_000;
+pub fn fits(library: &str, code: &str) -> Answer<()> {
+    if library.len() + code.len() > LONGEST { Err("That is too long: 60000 letters at most, library included.".into()) } else { Ok(()) }
+}
 const PRINTED: usize = 6_000;
 
 const START: &str = "globalThis.__out = []; globalThis.print = (...all) => { __out.push(all.map((one) => (typeof one === 'string' ? one : JSON.stringify(one))).join(' ')); }; globalThis.console = { log: print };
@@ -18,13 +21,16 @@ globalThis.round = (value, to = 100) => (Array.isArray(value) ? value.map((one) 
 pub fn run(library: &str, code: &str) -> Answer<(Option<Value>, String)> {
     calculate(library, code, None)
 }
-/// The colours that the code gives to these pixels: it returns a function, which is asked for each of them.
-pub fn paint(library: &str, code: &str, texels: &Value) -> Answer<(Value, String)> {
+/// What stands before the code of a painter, which runs in the browser: see frame/brush.js.
+pub fn painter() -> String {
+    format!("{START}\n{HELPERS}\n{PAINTER}")
+}
+#[cfg(test)]
+fn paint(library: &str, code: &str, texels: &Value) -> Answer<(Value, String)> {
     let (value, printed) = calculate(library, code, Some(texels))?;
     Ok((value.unwrap_or_default(), printed))
 }
 fn calculate(library: &str, code: &str, texels: Option<&Value>) -> Answer<(Option<Value>, String)> {
-    if library.len() + code.len() > LONGEST { return Err("That is too long: 60000 letters at most, library included.".into()) }
     let mut context = Context::default();
     let limits = context.runtime_limits_mut();
     limits.set_loop_iteration_limit(if texels.is_some() { 80_000_000 } else { 3_000_000 });
@@ -87,8 +93,8 @@ mod tests {
         let texels = serde_json::json!({ "cubes": [["core", ["blade"]]], "faces": [face], "frames": 1 });
         let code = "const steel = ramp('#101020', '#8090a0'), rim = depthIn([[0, 0], [9, 0], [9, 20], [0, 20]]), crack = path([[3, 0], [3, 20]]); print(noise([1, 2, 3], 4) < 1); return (p) => p.bone !== 'blade' ? null : p.v ? 'clear' : { color: crack(p).d < 1 && rim(p) > 0 ? steel(1) : steel(0), glow: true }";
         let (value, printed) = paint("", code, &texels).unwrap();
-        assert_eq!((value["faces"][0]["px"].to_string().as_str(), printed.as_str()), (format!("[{},null,0,0]", 0xffa09080u32).as_str(), "true"));
-        assert_eq!(value["glow"].to_string(), "[[1,0,0,0]]");
+        assert_eq!((value["faces"][0]["px"].to_string().as_str(), printed.as_str()), (format!("[{0},{0},0,0]", 0xffa09080u32).as_str(), "true"));
+        assert_eq!(value["glow"].to_string(), "[[1,1,0,0]]");
         assert!(paint("", "return 3", &texels).unwrap_err().contains("Return a function"));
         assert!(paint("", "return () => 'red'", &texels).unwrap_err().contains("Not a colour"));
     }

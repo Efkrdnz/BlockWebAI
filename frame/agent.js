@@ -1,6 +1,9 @@
 // The desk's hand inside Blockbench: opens and saves the model, takes pictures, passes the AI's calls to the engine.
 import { corners, distance, dressUp } from './look.js';
+import { brush } from './brush.js';
+import { glows, shine } from './glow.js';
 import { flicker, pixels, texels } from './paint.js';
+import { clay, clips, trim, unwrap } from './skin.js';
 import { advance, film, isPlaying, motions, onPlaying, play, still, stop } from './motion.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -45,7 +48,11 @@ function camera(points, pitch, size, type) {
 		let url;
 		Canvas.withoutGizmos(() => {
 			view.render();
-			url = view.canvas.toDataURL(type, 0.85);
+			if (!glows() || Project.view_mode !== 'textured') return void (url = view.canvas.toDataURL(type, 0.85));
+			const picture = Object.assign(document.createElement('canvas'), { width: view.canvas.width, height: view.canvas.height });
+			picture.getContext('2d').drawImage(view.canvas, 0, 0);
+			shine(view, picture);
+			url = picture.toDataURL(type, 0.85);
 		});
 		return url;
 	};
@@ -64,7 +71,7 @@ const api = {
 	},
 	/** clay: one colour with light and shadow, so that a shape can be judged. Else as painted. */
 	dress(clay) {
-		const mode = clay ? 'solid' : 'textured';
+		const mode = clay && !Cube.all.some((cube) => cube.clip) ? 'solid' : 'textured';
 		if (!project() || Project.view_mode === mode) return;
 		BarItems.view_mode.set(mode);
 		BarItems.view_mode.onChange();
@@ -120,8 +127,21 @@ const api = {
 	}),
 	/** For desk_paint. */
 	flicker: () => still(() => flicker()),
-	texels: (what) => still(() => texels(what)),
-	pixels: (what) => still(() => (busy(), pixels(what))),
+	/** The AI's painter over all pixels of these parts. */
+	async paint({ parts, now, label, ...painter }) {
+		await unwrap({ kind: painter.kind });
+		const value = await brush(painter, still(() => texels({ parts, now })));
+		busy();
+		await pixels({ label, faces: value.faces, glow: value.shines ? value.glow : null });
+		await trim();
+		return { painted: value.painted, colours: value.colours, shines: value.shines, printed: value.printed };
+	},
+	/** Outlines by the names of the cubes they belong to. */
+	clips: (named) => clips(named),
+	cut: () => !!project() && Cube.all.some((cube) => cube.clip),
+	clay: () => still(() => (busy(), clay())),
+	trim: () => still(() => (busy(), trim())),
+	unwrap: (what) => still(() => (busy(), unwrap(what))),
 	/** A piece of a clip as pictures, for devices that only see pictures. */
 	film({ uuid, yaw, pitch = 20, size = 420, type = 'image/webp', fps = 12, from = 0, count = 8 }) {
 		if (!project()) return { total: 0, pictures: [] };

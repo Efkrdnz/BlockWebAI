@@ -123,7 +123,7 @@ async function engine() {
 	writeFileSync(join(dist, 'tools.json'), JSON.stringify({ ...tools, skill: skill(source) }));
 	// The film of how a model is built, see frame/film: loaded in place of the agent when the address asks for it.
 	await build({ entryPoints: { film: join(root, 'frame/film/film.js'), camera: join(root, 'frame/film/camera.js') }, outdir: out, bundle: true, minify: true, format: 'esm', target: 'es2024', logLevel: 'warning' });
-	for (const file of ['boot.js', 'agent.js', 'look.js', 'motion.js']) cpSync(join(root, 'frame', file), join(out, file));
+	for (const file of ['boot.js', 'agent.js', 'look.js', 'motion.js', 'paint.js']) cpSync(join(root, 'frame', file), join(out, file));
 	cpSync(download('geckolib'), join(out, 'geckolib.js'));
 }
 

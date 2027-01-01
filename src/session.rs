@@ -533,12 +533,13 @@ impl Session {
         if name == "bb_brief" && number(&args["limits"], "cubes") > 400 { args["limits"]["cubes"] = 400.into() }
         let Some(frame) = self.frame() else { return text("Blockbench is not open. It runs in the BlockWebAI window, which was closed. End your turn.", true) };
         let label = args["label"].as_str().map(str::to_string);
-        let (java, shaping) = self.work(|work| (work.job.made.java(), work.stage == "shape" && !work.job.finished)).unwrap_or((true, false));
+        // "java" here is everything on the grid of the game: the engine alone looks after it.
+        let (java, shaping) = (self.on_grid(), self.work(|work| work.stage == "shape" && !work.job.finished).unwrap_or(false));
         // The outlines of flat pieces are the desk's own: the engine knows boxes.
         let mut cuts = serde_json::Map::new();
         if name == "bb_build" { for cube in args["cubes"].as_array_mut().into_iter().flatten() { let clip = cube.as_object_mut().and_then(|cube| cube.remove("clip")).unwrap_or(Value::Null); cuts.insert(cube["name"].as_str().unwrap_or("").into(), clip); } }
-        if cuts.values().any(|clip| !clip.is_null()) && java { return text("plate and sheet are cut out of flat pieces that lean freely, and plain Java turns cubes by 22.5 and 45 degrees around one axis only. Build this one from boxes.", true) }
-        if !java && !shaping && (name == "bb_uv" || name == "bb_texture" && args["action"] == "create") && let Ok(skin) = self.act("unwrap", json!([{}])).await && (!skin.is_null() || self.act("facts", json!([])).await.is_ok_and(|facts| number(&facts, "textures") > 0)) {
+        if cuts.values().any(|clip| !clip.is_null()) && java { return text("sheet, plate, facet, solid, limb and mesh are cut out of flat pieces that lean freely: for large items only. Build this one from boxes.", true) }
+        if !java && !shaping && (name == "bb_uv" || name == "bb_texture" && args["action"] == "create") && self.act("laid", json!([])).await.is_ok_and(|laid| laid == true) {
             return text("The texture is laid out already, every face with a place of its own, and new cubes get theirs by themselves. Paint with desk_paint.", false);
         }
         self.live.lock().unwrap().tool = Some(json!({ "name": name, "label": label, "since": now() }));
@@ -559,6 +560,7 @@ impl Session {
                 let _ = self.act("unwrap", json!([{ "kind": self.kind() }])).await;
                 if ["bb_paint", "bb_skin"].contains(&name) { let _ = self.act("trim", json!([])).await; }
             }
+            if name == "bb_build" && let Ok(facts) = self.act("facts", json!([])).await && let Ok(result) = &mut result && let Some(content) = result["content"].as_array_mut() { content.push(words(format!("{} cubes in all.", number(&facts, "cubes")))) }
             if !shaping && name != "bb_bones" && let Ok(result) = &mut result && let Some(content) = result["content"].as_array_mut() { content.extend(self.blank().await.map(words)) }
         }
         self.live.lock().unwrap().tool = None;
@@ -593,7 +595,7 @@ impl Session {
     }
     /// The form stands: one fine texture for all of it. What to tell the AI about it.
     pub async fn lay_out(&self) -> String {
-        if self.job(|job| job.made.java()).unwrap_or(true) { return String::new() }
+        if self.on_grid() { return String::new() }
         match self.act("unwrap", json!([{ "kind": self.kind(), "again": true }])).await {
             Ok(skin) if !skin.is_null() => {
                 let _ = self.act("trim", json!([])).await;
@@ -802,7 +804,7 @@ impl Session {
         crate::script::fits(&library, &code)?;
         let library = self.with_model(library, &code).await;
         let frame = self.frame().ok_or_else(|| t("error.blockbenchClosed"))?;
-        let value = frame.ask(json!({ "act": "paint", "args": [{ "start": crate::script::painter(), "library": library, "code": code, "parts": args["parts"].as_array().cloned().unwrap_or_default(), "now": code.contains("now") || library.contains(".now"), "label": if label.is_empty() { "Paint" } else { label }, "kind": self.kind() }] }), Duration::from_secs(160)).await?;
+        let value = frame.ask(json!({ "act": "paint", "args": [{ "start": crate::script::painter(), "library": library, "code": code, "parts": args["parts"].as_array().cloned().unwrap_or_default(), "now": code.contains("now") || library.contains(".now"), "label": if label.is_empty() { "Paint" } else { label }, "kind": self.kind(), "grid": self.on_grid() }] }), Duration::from_secs(160)).await?;
         let printed = value["printed"].as_str().unwrap_or("").to_string();
         self.matched.store(false, SeqCst);
         self.soil("ai", if label.is_empty() { "@step.bb_paint".to_string() } else { label.into() });
@@ -934,7 +936,7 @@ impl Session {
     /// The page for the stage it is in, once in each conversation.
     pub fn stage_page(&self, again: bool) -> String {
         let Ok((stage, finished)) = self.work(|work| (work.stage.clone(), work.job.finished)) else { return String::new() };
-        let names: &[&str] = if finished { return String::new() } else if self.undesigned() { &["design.md"] } else { match stage.as_str() { "shape" => &["plan.md", "shape.md"], "texture" => &["texture.md"], _ => &["animation.md"] } };
+        let names: &[&str] = if finished { return String::new() } else if self.undesigned() { &["design.md"] } else { match (stage.as_str(), self.on_grid()) { ("shape", false) => &["plan.md", "shape.md"], ("shape", true) => &["plan.md", "grid-shape.md"], ("texture", false) => &["texture.md"], ("texture", true) => &["grid-texture.md"], _ => &["animation.md"] } };
         let mut given = self.given.lock().unwrap();
         names.iter().filter(|name| given.insert(name.to_string()) || again).map(|name| format!("\n\n{}", craft::page(name))).collect()
     }
@@ -987,10 +989,10 @@ fn shown_url(url: &str) -> Option<Value> {
 /// What the engine says about a model, without the remarks that do not hold for finely built ones: thin and turned cubes are
 /// what these are made of, the texture is laid out here, and faces in one plane are parted when the form is handed in.
 fn quieter(said: &str) -> String {
-    const NOISE: [&str; 11] = ["geo.subpixel", "geo.budget", "geo.odd_angle", "geo.zfight", "uv.", "tex.density", "tex.unpainted", "tex.colors", "flat.edge_on", "geo.thick", "geo.flat_body"];
+    const NOISE: [&str; 13] = ["geo.subpixel", "geo.budget", "geo.odd_angle", "geo.zfight", "uv.", "tex.density", "tex.unpainted", "tex.colors", "tex.banding", "geo.same_size", "flat.edge_on", "geo.thick", "geo.flat_body"];
     let mut lines: Vec<&str> = said.lines().filter(|line| {
         let line = line.trim_start();
-        !["[tell] ", "[note] "].iter().filter_map(|mark| line.strip_prefix(mark)).any(|rest| NOISE.iter().any(|noise| rest.starts_with(noise))) && !line.starts_with("Fixed: ") && !line.starts_with("Adjusted to fit") && !line.contains("the stage is still") && !line.contains("bb_trace")
+        !["[tell] ", "[note] "].iter().filter_map(|mark| line.strip_prefix(mark)).any(|rest| NOISE.iter().any(|noise| rest.starts_with(noise))) && !line.starts_with("Fixed: ") && !line.starts_with("Adjusted to fit") && !line.contains("the stage is still") && !["bb_trace", "bb_brief", "bb_changes", "bb_review", "bb_motion", "bb_guide", "asked [-180", "asked [180"].iter().any(|word| line.contains(word))
     }).collect();
     if lines.last() == Some(&"New findings:") { lines.pop(); }
     // The long list of what it has just asked for tells it nothing.

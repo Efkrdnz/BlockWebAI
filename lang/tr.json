@@ -452,6 +452,7 @@
 	"plain.noPaint": "Modelin henüz boyası yok, oyunda görünecek bir şey çıkmaz.",
 	"plain.tooLarge": "Doku oyun için fazla büyük.",
 	"plain.mesh": "“{name}” bir mesh. Oyun için yalnız küpler yazılabilir.",
+	"plain.unknownGame": "Bu modun hangi Minecraft sürümü için olduğunu bulamadım. Bu dosyalar NeoForge 1.21.4 içindir, başka sürümde çalışmaz.",
 	"plain.otherGame": "Bu, NeoForge 1.21.4 için, ama modun {game} için. Hiçbir şey yazılmadı. Dosyaları yine de zip olarak indirebilirsin.",
 	"way.geckolib": "GeckoLib 4, {version}",
 	"way.java": "Sade Java, {version}",

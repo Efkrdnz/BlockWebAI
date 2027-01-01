@@ -14,7 +14,7 @@ export function bones(cube) {
 	return out;
 }
 /** Where a face's four corners lie in the texture, in the order of its corners in space: as Blockbench lays them. */
-function corners(face, texture) {
+export function corners(face, texture) {
 	const [sx, sy] = [texture.width / Project.getUVWidth(texture), texture.display_height / Project.getUVHeight(texture)];
 	const [x1, y1, x2, y2] = [face.uv[0] * sx, face.uv[1] * sy, face.uv[2] * sx, face.uv[3] * sy];
 	let uv = [[x1, y1], [x2, y1], [x1, y2], [x2, y2]];

@@ -10,7 +10,8 @@ the library:
   touch differ in colour and in brightness. Nothing is plain grey, nothing is a ramp of one colour made darker. The game
   shows the front about a fifth darker than painted: bone and steel want light colours
 - base: ramp(lit(p) and the height on the part). Dark in nooks and under overhangs, bright at edges: depthIn(outline)(p)
-  below 0.5 is a lighter line, 0.5 to 1 a darker one, and an edge looks cut
+  of a BLADE below 0.5 is a lighter line, 0.5 to 1 a darker one, and its edge looks cut. Round metal, a pommel, a helmet:
+  no light line along each facet, only light that turns with the form; soft things have no web of cracks
 - then what the material does, along the form: strands of rope that run aslant, grain along the wood, folds in cloth, cast
   metal with a worn rim, patina in the nooks, rust in patches with a darker border, scales that grow smaller to the tip,
   suckers on a tentacle. It has a reason where it is. Blotches or noise over everything are no material

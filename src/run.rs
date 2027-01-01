@@ -1,6 +1,6 @@
 //! Leads every model from its picture to the end without anybody pressing anything: starts what has room, lets a second
 //! pair of eyes look at each stage, sends back what is weak, and goes on where it was after a break.
-use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, craft, lang, session::{PAPER, Session, Submission, add_line}, store::{STAGES, rank}, util::{from_url, now, to_base64}};
+use crate::{ai, app::App, claude::{self, Trouble, Turn, words}, codex, craft, lang, session::{PAPER, Session, Submission, add_line}, store::{KINDS, STAGES, rank}, util::{from_url, now, to_base64}};
 use serde_json::{Value, json};
 use std::{sync::{Arc, atomic::Ordering::SeqCst}, time::Duration};
 use tokio::time::{sleep, timeout};
@@ -130,6 +130,8 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
     if !finished { read(session).await? }
     // A change begins from the version that the user was looking at, whatever Blockbench still holds.
     if finished && session.job(|job| job.talk.is_empty()).map_err(End::Problem)? { session.bench().await.map_err(End::Problem)? }
+    // A model from before the desk laid out textures itself: its paint moves into a layout that has room for new parts.
+    if finished && !session.on_grid() { let _ = session.act("unwrap", json!([{ "adopt": true }])).await; }
     // What it looked like before a change, for the second look.
     let before = if finished { sides(session, &[0, 35, 180]).await } else { vec![] };
     let (mut lost, mut busy) = (0, 0);
@@ -181,18 +183,20 @@ async fn steps(session: &Arc<Session>) -> Result<(), End> {
 /// What did the user really ask for? Several things become several models, and what nobody can know from words is asked for
 /// instead of made up.
 async fn read(session: &Arc<Session>) -> Result<(), End> {
-    let (brief, pictures, read, began) = session.desk(|desk| (desk.data.brief.clone(), desk.data.refs.iter().filter(|item| item.kind == "picture").map(|item| item.name.clone()).collect::<Vec<_>>(), desk.work(&session.slot).job.read, !desk.work(&session.slot).job.talk.is_empty())).map_err(End::Problem)?;
-    if brief.trim().is_empty() || read > 1 || began { return Ok(()) }
+    let (brief, kind, planned, pictures, read, began) = session.desk(|desk| (desk.data.brief.trim().to_string(), desk.work(&session.slot).job.made.kind.clone(), { let work = desk.work(&session.slot); work.stage != "shape" || !work.job.plan.is_empty() }, desk.data.refs.iter().filter(|item| item.kind == "picture").map(|item| item.name.clone()).collect::<Vec<_>>(), desk.work(&session.slot).job.read, !desk.work(&session.slot).job.talk.is_empty())).map_err(End::Problem)?;
+    // What is known about a model decides how it is built and which tools the AI gets, so it is settled before the first word.
+    if read > 1 || began || planned || (brief.is_empty() && (!kind.is_empty() || pictures.is_empty())) { return Ok(()) }
+    let typed = if brief.is_empty() { "(nothing typed: make what the picture shows)" } else { &brief };
     let mut content: Vec<Value> = pictures.iter().take(2).filter_map(|name| session.picture(name)).map(|part| message_picture(&part)).collect();
     let blind = if !pictures.is_empty() { "The customer's picture is above. Say in each brief which thing in the picture it is, and where it stands there." } else if read == 1 { "They were asked for a picture and have none: unseen is null, and the briefs keep to what the words say." } else { "There is no picture." };
     content.push(words(format!(r#"A customer has typed this into a program that makes one Minecraft model at a time (a weapon, tool, block, creature or armour):
-"{brief}"
+"{typed}"
 {blind}
 
 Answer with nothing but this JSON:
-{{"things": [{{"name": "two or three words, in {language}", "brief": "what to make, in the customer's own language"}}], "unseen": null}}
+{{"things": [{{"name": "two or three words, in {language}", "brief": "what to make, in the customer's own language", "kind": "item, block, creature or armor"}}], "unseen": null}}
 
-things: one entry for each separate object that they want. One object, or a set that is worn or held as one: one entry. A plural without a number ("weapons"): three that differ in kind and belong together. Eight at most. A brief repeats everything the customer said that concerns this object (style, detail, colours, names, where it comes from) and invents nothing, except which kind of thing each is when they left that open.
+things: one entry for each separate object that they want. One object, or a set that is worn or held as one: one entry. A plural without a number ("weapons"): three that differ in kind and belong together. Eight at most. A brief repeats everything the customer said that concerns this object (style, detail, colours, names, where it comes from) and invents nothing, except which kind of thing each is when they left that open. kind: item is everything held, weapons and tools; block is placed in the world; creature is anything that lives or moves by itself; armor is worn.
 unseen: what they point at that cannot be known from these words, in their own words and language, such as "this episode", "my character", "the sword in the video". A famous thing that you know well by sight is not unseen. Usually it is null."#, language = lang::name())));
     let mut talk = Talk::start(&session.app, None, "")?;
     talk.say(content).await;
@@ -207,9 +211,13 @@ unseen: what they point at that cannot be known from these words, in their own w
         return Err(End::Problem(format!("@problem.unseen|{}", unseen.chars().take(60).collect::<String>())));
     }
     let word = |thing: &Value, name: &str, most: usize| thing[name].as_str().unwrap_or("").trim().chars().take(most).collect::<String>();
+    if kind.is_empty() && let Some(kind) = answer["things"][0]["kind"].as_str().filter(|kind| KINDS.contains(kind)) {
+        session.set(|work| { work.job.made.kind = kind.into(); work.job.made.settle() });
+        session.write_guide().map_err(End::Problem)?;
+    }
     let things: Vec<(String, String)> = answer["things"].as_array().into_iter().flatten().take(8).map(|thing| (word(thing, "name", 40), word(thing, "brief", 4000))).filter(|(name, brief)| !name.is_empty() && !brief.is_empty()).collect();
     let _ = session.job(|job| job.read = 2);
-    if things.len() > 1 {
+    if things.len() > 1 && !brief.is_empty() {
         let (name, brief) = &things[0];
         session.desk(|desk| {
             desk.data.brief = brief.clone();
@@ -408,7 +416,8 @@ async fn glance(session: &Session, png: &[u8], question: impl FnOnce(&str) -> St
     let (brief, name) = session.desk(|desk| (desk.data.brief.clone(), desk.data.name.clone())).ok()?;
     let mut talk = Talk::start(&session.app, None, "").ok()?;
     talk.say(vec![picture(png), words(question(if brief.trim().is_empty() { &name } else { &brief }))]).await;
-    let Turn::Done(answer) = talk.turn(None).await else { return None };
+    // It is asked inside a tool call, and those who build wait three minutes for a tool, not longer.
+    let Ok(Turn::Done(answer)) = timeout(Duration::from_secs(150), talk.turn(None)).await else { return None };
     claude::object(&answer)
 }
 fn advice(answer: &Value) -> Option<String> {

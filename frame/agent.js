@@ -3,7 +3,7 @@ import { corners, distance, dressUp, solids } from './look.js';
 import { brush } from './brush.js';
 import { glows, shine } from './glow.js';
 import { bones, flicker, pixels, texels } from './paint.js';
-import { clay, clips, effects, trim, unpainted, unwrap } from './skin.js';
+import { clay, clips, effects, laid, trim, unpainted, unwrap } from './skin.js';
 import { advance, film, isPlaying, motions, onPlaying, play, still, stop } from './motion.js';
 
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -139,7 +139,7 @@ const api = {
 	flicker: () => still(() => flicker()),
 	/** The AI's painter over all pixels of these parts. */
 	async paint({ parts, now, label, ...painter }) {
-		await unwrap({ kind: painter.kind });
+		if (!painter.grid) await unwrap({ kind: painter.kind });
 		const value = await brush(painter, still(() => texels({ parts, now })));
 		busy();
 		await pixels({ label, faces: value.faces, glow: value.shines ? value.glow : null });
@@ -149,6 +149,7 @@ const api = {
 	/** Outlines by the names of the cubes they belong to. */
 	clips: (named) => clips(named),
 	effects: () => effects(),
+	laid: () => !!project() && laid(),
 	cut: () => !!project() && Cube.all.some((cube) => cube.clip),
 	clay: () => still(() => (busy(), clay())),
 	unpainted: () => still(() => (project() ? unpainted() : [])),

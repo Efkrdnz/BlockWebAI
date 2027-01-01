@@ -1,14 +1,19 @@
 // How a model gets its skin: outlines cut out of flat cubes, every face its own place in one fine texture, and plain clay as
 // long as only the form counts.
-import { asAi, bare, bones, FACES, main, MASK, solids } from './paint.js';
+import { asAi, bare, bones, corners, FACES, main, MASK, solids } from './paint.js';
 
 /** An outline in the cube's own plane, seen from its middle: outside of it the cube is see-through. Kept in the model. */
 new Property(Cube, 'string', 'clip', { default: '', exposed: false });
 /** The uuid of the cube that got its place in the texture: a copy has another one and no place yet. */
 new Property(Cube, 'string', 'skinned', { default: '', exposed: false });
+/** Texture pixels to a model pixel. Worked out anew it could differ, and then nothing that is painted would fit. */
+new Property(ModelProject, 'number', 'fine', { default: 0, exposed: false });
 new Property(Cube, 'boolean', 'effect', { default: false, exposed: false });
-const CLAY = 'clay', BARE = '#9a948c';
+// No model's name makes this one.
+const CLAY = 'clay~', BARE = '#9a948c';
 
+/** Has this model been laid out here? */
+export const laid = () => Cube.all.some(({ skinned }) => skinned);
 export const clips = (named) => {
 	let n = 0;
 	// A box that takes the place of a cut piece is whole again.
@@ -65,22 +70,34 @@ function fineness(kind) {
 	return fine;
 }
 
+/** How fine a skin is that was laid out before: what most of its faces say. */
+function found(cubes, texture) {
+	const votes = new Map();
+	for (const cube of cubes) for (const side of FACES) {
+		const face = cube.faces[side], [u, v] = sidesOf(cube, side);
+		if (!face.texture || u < 0.4 || v < 0.4) continue;
+		const [p, q, r] = corners(face, texture), fine = Math.round((Math.hypot(q[0] - p[0], q[1] - p[1]) / u + Math.hypot(r[0] - p[0], r[1] - p[1]) / v) / 2);
+		if (fine > 0) votes.set(fine, (votes.get(fine) ?? 0) + u * v);
+	}
+	return [...votes].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0;
+}
 /**
  * One texture for the whole model, every face with a place of its own in it. What was painted stays where the face has kept
  * its size. Without `again` only if some cube has no skin yet.
  */
-export async function unwrap({ kind = 'item', fine, again = false, name } = {}) {
+export async function unwrap({ kind = 'item', fine, again = false, adopt = false, name } = {}) {
 	if (!Cube.all.length || Format.java_block || !Format.optional_box_uv && Format.box_uv) return null;
 	const old = main()[0];
 	if (main().length > 1) return null;
 	const ours = Cube.all.some(({ skinned }) => skinned), placed = (cube) => (ours ? cube.skinned === cube.uuid : FACES.some((side) => cube.faces[side].texture));
 	const bald = Cube.all.filter((cube) => !placed(cube) && cube.size().some((v) => v > 0.02));
 	const fresh = !old || bare(old.name) === CLAY || again;
-	if (!fresh && !bald.length) return null;
+	if (!fresh && !bald.length && !(adopt && !ours)) return null;
+	for (const texture of Texture.all) if (texture.layers_enabled) (texture.layers_enabled = false), (texture.selected_layer = null), texture.layers.empty();
 	await even();
 	const frames = fresh ? 1 : old.frameCount || 1;
 	const own = Cube.all.filter((cube) => !FACES.some((side) => { const other = cube.faces[side].texture && cube.faces[side].getTexture(); return other && other !== old; }));
-	const hidden = buried(own), density = fine ?? (fresh ? fineness(kind) : Project.fine || fineness(kind)), rects = [];
+	const hidden = buried(own), density = fine ?? (fresh ? fineness(kind) : Project.fine || (Project.fine = found(own, old)) || fineness(kind)), rects = [];
 	const keep = old && !fresh ? old.ctx.getImageData(0, 0, old.canvas.width, old.canvas.height) : null, [sx, sy] = old ? [old.width / Project.getUVWidth(old), old.display_height / Project.getUVHeight(old)] : [1, 1];
 	const mask = old && !fresh ? Texture.all.find((other) => MASK.test(bare(other.name)) && other.width === old.width) : null, glow = mask?.ctx.getImageData(0, 0, mask.canvas.width, mask.canvas.height);
 	for (const cube of own) for (const side of FACES) {
@@ -88,10 +105,8 @@ export async function unwrap({ kind = 'item', fine, again = false, name } = {}) 
 		const out = { cube, side, face, u: u * density, v: v * density, skip: u < 0.012 || v < 0.012 || hidden.has(`${cube.uuid} ${side}`) || (flat(cube) && side === 'south') };
 		if (out.skip) continue;
 		[out.w, out.h] = [Math.max(1, Math.ceil(out.u - 0.02)), Math.max(1, Math.ceil(out.v - 0.02))];
-		if (keep && face.texture && placed(cube)) {
-			const [x1, y1, x2, y2] = [face.uv[0] * sx, face.uv[1] * sy, face.uv[2] * sx, face.uv[3] * sy];
-			if (!face.rotation && Math.abs(Math.abs(x2 - x1) - out.u) < 0.02 && Math.abs(Math.abs(y2 - y1) - out.v) < 0.02) out.from = [Math.floor(Math.min(x1, x2) + 0.01), Math.floor(Math.min(y1, y2) + 0.01), x2 < x1, y2 < y1];
-		}
+		// A copy has the paint of what it was copied from, a stretched or turned face its own, drawn anew at its new size.
+		if (keep && face.texture && (placed(cube) || cube.skinned)) out.from = corners(face, old);
 		rects.push(out);
 	}
 	if (!rects.length) return null;
@@ -101,7 +116,10 @@ export async function unwrap({ kind = 'item', fine, again = false, name } = {}) 
 	for (let frame = 0; frame < frames; frame++) for (const { x, y, w, h } of rects) ground.fillRect(x, y + frame * tall, w, h);
 	const copy = (data, to) => {
 		const sheet = to.getImageData(0, 0, wide, tall * frames), step = data.height / frames, [a, b] = [new Uint32Array(data.data.buffer), new Uint32Array(sheet.data.buffer)];
-		for (let frame = 0; frame < frames; frame++) for (const { x, y, w, h, from } of rects) if (from) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) b[(y + frame * tall + j) * wide + x + i] = a[(from[1] + frame * step + j) * data.width + from[0] + i] ?? 0;
+		for (let frame = 0; frame < frames; frame++) for (const { x, y, w, h, u, v, from } of rects) if (from) for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+			const [p, q, r] = from, k = Math.min((i + 0.5) / u, 0.9999), l = Math.min((j + 0.5) / v, 0.9999), at = (n) => p[n] + (q[n] - p[n]) * k + (r[n] - p[n]) * l;
+			b[(y + frame * tall + j) * wide + x + i] = a[(Math.floor(at(1)) + frame * step) * data.width + Math.floor(at(0))] ?? 0;
+		}
 		to.putImageData(sheet, 0, 0);
 	};
 	if (keep) copy(keep, ground);

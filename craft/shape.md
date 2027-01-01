@@ -10,8 +10,8 @@ exact: true, they are smooth because they are not rounded). Put the outlines int
   broken places; then rim('spine', bone, back, 0.5, [2, 1.8, 0.2]) closes the back and a rim 0.4 wide the edge.
 - **Round things along a line**: limb(name, bone, [[x, y, z], ..], [radius, .., 0]) for what grows and tapers (horn, root,
   tentacle, tail, neck, a bent shaft), smooth, without joints; parts counts between two points: 1 or 2. One limb on
-  several bones: make it once, then set bone by the number in each cube's name. tube(..) for grips and bars: a wrapped grip is 7 to 10 short tubes, each a
-  little aslant, thick and thin by turns. Very small claws: claw(name, bone, [[x, y, z, width], ..]).
+  several bones: make it once, then set bone by the number in each cube's name. tube(..) for grips and bars: a wrapped grip is 8 to 10 short tubes on ONE
+  straight line, each tilted by the same 10 degrees and overlapping, thick and thin by turns by 0.2, not a pile of slabs. Very small claws: claw(name, bone, [[x, y, z, width], ..]).
 - **Heads, skulls, figures, hats**: one mesh, never a pile of bars. Name its points once, then its faces:
   mesh(name, bone, { brow: [2, 9, -4], cheek: [4, 5, -3], .. }, [['brow', 'cheek', ..], ..], { mirror: true, centre }). 25 to
   60 faces give a real forehead, temples, cheekbones and a round back. A dark box inside shows through eyes and mouth;
@@ -31,7 +31,8 @@ What makes a shape good:
 - Thick against thin, large against small. Parts stand in each other, nothing floats (but splinters that are meant to).
 A tool that asks for whole pixels, thicker cubes, fewer cubes or less depth there is wrong for these models.
 Left and right are the model's own: what stands left in the picture is its right side, +x.
-With replace: true every bone you name in bones is emptied first: name only those whose cubes you send.
+With replace: true every bone you name in bones is emptied first, a parent too: name only those whose cubes you send.
+solid, limb and mesh cost a cube for each face: small things 3 or 4 sides, large ones 6 to 8.
 With the target plain Java cubes turn by 22.5 and 45 degrees around one axis only: no sheet, plate, facet or tube then.
 Bones: one for every main part, with plain names, because the user points at them later.
 After every part desk_look from the front, the side and at an angle, and near with parts. bb_match lays picture and model side

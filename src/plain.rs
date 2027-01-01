@@ -469,6 +469,11 @@ fn mod_of(root: &Path) -> Mod {
     let digits = |text: &str| text.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect::<String>();
     // NeoForge 21.4.161 is for 1.21.4.
     let from_neo = fact(&["neo_version", "neoforge_version"]).and_then(|version| { let mut part = version.split('.').map(str::to_string); Some(match (part.next()?, part.next()?) { (big, small) if small == "0" => format!("1.{big}"), (big, small) => format!("1.{big}.{small}") }) });
+    // Or only in the build files: net.neoforged:neoforge:21.4.161, neoforge = "21.4.161".
+    let from_neo = from_neo.or_else(|| format!("{build}\n{}", read(root.join("gradle/libs.versions.toml"))).lines().filter(|line| line.to_lowercase().contains("neoforge") || line.to_lowercase().contains("neo_version")).find_map(|line| line.split(|c: char| !(c.is_ascii_digit() || c == '.')).find_map(|word| {
+        let part: Vec<&str> = word.split('.').collect();
+        (part.len() >= 3 && ["20", "21"].contains(&part[0])).then(|| if part[1] == "0" { format!("1.{}", part[0]) } else { format!("1.{}.{}", part[0], part[1]) })
+    })));
     let words = |name: &String| name.split('.').all(|word| word.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'));
     let package = java(&root.join("src/main/java")).into_iter().map(read).find(|text| text.lines().any(|line| line.strip_prefix("@Mod").is_some_and(|rest| rest.trim_start().starts_with('('))))
         .and_then(|text| text.lines().find_map(|line| Some(line.trim().strip_prefix("package ")?.split(';').next()?.trim().to_string())));
@@ -508,6 +513,7 @@ fn ours(folder: &Path, model: &str) -> bool {
 pub fn export(content: &str, model: &str, name: &str, root: Option<&Path>, folder: &Path, overwrite: bool) -> Answer {
     let about = root.map(mod_of).unwrap_or_default();
     if let Some(other) = about.loader.filter(|loader| *loader != "neoforge").or(about.minecraft.as_deref().filter(|version| *version != MINECRAFT)) { return Err(with("plain.otherGame", "game", other)) }
+    if root.is_some() && about.minecraft.is_none() && !overwrite { return Ok(json!({ "exists": crate::lang::t("plain.unknownGame") })) }
     let id = about.id.unwrap_or_else(|| root.map_or("my_mod".into(), |root| crate::keep::name_of(&root.file_name().unwrap_or_default().to_string_lossy())));
     let weapon = convert(&serde_json::from_str(content).map_err(|error| error.to_string())?)?;
     let package = format!("{}.client", about.package.unwrap_or_else(|| format!("com.example.{}", id.replace('-', "_"))));

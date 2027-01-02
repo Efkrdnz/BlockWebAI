@@ -14,6 +14,7 @@ Claude Code, for a second look ───────► the line of models,  ├
 - `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` and `codex.rs` the conversation with the AI, `design.rs` the designs it draws first, `craft.rs` what it is told about modelling, `plain.rs` items without another mod, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `film.rs` the video of how a model is built, `mp4.rs` the file it becomes, `mac.rs` what is different on a Mac.
 - `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `skin.js` gives every face its place in one fine texture and cuts outlines, `paint.js` and `brush.js` ask the AI's painter for every pixel, `glow.js` shows what shines, `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP. `film/` is the same page when it films.
 - `ui/`: the interface, plain JavaScript without a framework.
+- `ui/motion.js` and `ui/studio/`: the animation studio, see below. `src/studio.rs` is the program's side of it.
 - `kit/`: the weapon kit in Python, with the renderers for the game in `kit/game`. `py/` what it needs to run in the page, `src/kit.rs` and `frame/kit.js` the way there.
 - `craft/`: how a good model is made, one short page for each stage. Replaceable: a file of the same name in the folder `craft` beside the models wins.
 - `lang/`: every text that a person reads, one file per language.
@@ -51,6 +52,22 @@ One press on a finished model gives a timelapse of how it is built, filmed from 
 Where there is no such browser (only Firefox, say), the page in the open window does the same work and paints Blockbench's window over again by itself (`own.js`). It looks nearly the same. That window has to stay open meanwhile. Safari is left out: it refuses to read back the painted window (seen on GitHub's Mac, December 2026), so there the app says that it needs one of the others.
 
 One video is made at a time. The order is kept with the version of the model, so another shape or a similar length costs no new question to the AI.
+
+## The animation studio
+
+A line drawn on a model becomes its movement. What can be worked out exactly never goes to an AI, so drawing costs nothing and answers at once:
+
+1. **The body** (`body.js`) is read from the bones: what is the trunk, a limb, a foot, a head, what hangs loose, how far a joint turns.
+2. **The line** (`stroke.js`) is laid into space at the depth of the part under the pen. The colour of the pen is the kind of movement: gentle, a blow, there and back, trembling, or the speed of the hand.
+3. **The joints** (`reach.js`) follow it. `compose.js` lets the trunk set out first, keeps the feet on the floor and the eyes ahead, and drags cloth and tails along on springs. Everything is worked out 60 times a second; `keys.js` leaves out every key that a straight line between its neighbours gives as well.
+4. **A correction** is a part dragged at one moment. It fades out on both sides of it and touches nothing else.
+5. **Ready-made starts** (`ready.js`): walk, idle, attack, hurt and death for two legs or four, worked out from the size of the body and made of the same lines, so each can be redrawn.
+
+The AI has two short questions to answer, each one only when somebody presses for it. Where are the joints in this picture? The program turns the answer into a pose, because a picture shows directions and the model keeps its own lengths. And: what does the rest of the body do? Its answer is laid under the drawn line, which stays as it is.
+
+The drawings are kept beside the model and belong to the movement they made. If somebody changes that movement in Blockbench, it is taken as it is and can only be corrected. A `.bbmodel` from elsewhere can be dropped in and animated in the same way.
+
+Without another mod a creature is drawn by `kit/game/neoforge-1.21.1/AnimatedMobs.java`: it walks as fast as it moves, lands its blow when the hit counts, and falls when it dies. So far this file has been compiled against stand-ins and played outside the game only.
 
 ## Decisions
 

@@ -185,7 +185,7 @@ export function compose(body, clip, { fps = 60 } = {}) {
 	for (const fix of fixes) amend(body, all, fix, { fps, loop, seconds });
 	gaze(body, all, before, drawn);
 	if (!clip.fall) stand(body, all, before, drawn, loop);
-	if (!clip.under || strokes.length || fixes.length) hang(body, all, { fps, loop, soft: clip.under ? 0 : clip.soft });
+	if (!clip.under || strokes.length || fixes.length) hang(body, all, { fps, loop, fall: clip.fall, soft: clip.under ? 0 : clip.soft });
 	if (loop) all[frames - 1] = copyPose(all[0]);
 	return { fps, frames: all, seconds, loop, report, shape };
 }
@@ -336,7 +336,7 @@ function stand(body, all, before, drawn, loop) {
 	}
 }
 /** Cloth, ears, tails and chains: every loose piece is a weight on a spring that is dragged along by what it hangs on. */
-function hang(body, all, { fps, loop, soft = 1 }) {
+function hang(body, all, { fps, loop, soft = 1, fall = false }) {
 	const loose = body.bones.filter((b) => b.role === 'loose' && b.box);
 	if (!loose.length || !soft) return;
 	const fine = 4, dt = 1 / (fps * fine), frames = all.length, run = loop ? (frames - 1) * 3 : frames;
@@ -362,7 +362,9 @@ function hang(body, all, { fps, loop, soft = 1 }) {
 			if (!s.x) s.x = want.clone(), (s.goal = want.clone());
 			for (let f = 1; f <= fine; f++) {
 				from.lerpVectors(s.goal, want, f / fine).sub(s.x);
-				s.v.addScaledVector(from.clampLength(0, body.size * 0.22), s.w * s.w * dt).multiplyScalar(Math.exp(-2 * 0.42 * s.w * dt));
+				// Who falls takes the cloth down along: it trails a moment, and then it lies down instead of standing up like a flag.
+				const high = fall && from.y < 0 ? 1 : 0;
+				s.v.addScaledVector(from.clampLength(0, body.size * 0.22), s.w * s.w * (1 + 0.8 * high) * dt).multiplyScalar(Math.exp(-2 * (fall ? 0.8 : 0.42) * s.w * dt));
 				s.x.addScaledVector(s.v, dt);
 			}
 			s.goal.copy(want);

@@ -122,6 +122,8 @@ export class MotionPage {
 		}
 		this.gone ??= [];
 		Object.assign(this, { clips, made: {}, past: [], chosen: null });
+		// A number that is given out once more would choose two things at a time.
+		this.count = Math.max(this.count, ...clips.flatMap((c) => [...c.strokes, ...c.poses, ...c.fixes].map(({ id }) => Number(id) || 0)));
 		if (!this.clip()) this.at = (clips.find((c) => !empty(c)) ?? clips[0]).id;
 		this.#fit();
 		this.draw();
@@ -334,6 +336,9 @@ export class MotionPage {
 			if (long < 14) { const on = c.strokes.find((s) => s.bone === line.bone); this.chosen = on ? { type: 'stroke', id: on.id, bone: on.bone } : null; return this.draw(); }
 			this.#change(() => {
 				const start = c.loop ? line.t : empty(c) || line.t > c.seconds - 0.35 ? 0 : line.t, [first] = line.times, steps = line.ways.map((p, i) => (i ? p.distanceTo(line.ways[i - 1]) : 0)), total = steps.reduce((a, b) => a + b, 0) || 1;
+				// Drawn once more: the new line takes the place of the one it is meant to better. Undo brings that back.
+				const again = (s) => s.bone === line.bone && s.kind === this.pen && (c.loop || Math.min(s.start + s.seconds, start + KINDS[this.pen].seconds) - Math.max(s.start, start) > s.seconds * 0.5);
+				c.strokes = c.strokes.filter((s) => !again(s));
 				let sum = 0;
 				const pen = line.ways.map((_, i) => ({ t: (line.times[i] - first) / 1000, s: (sum += steps[i]) / total }));
 				const seconds = this.pen === 'pace' ? clamp(pen.at(-1).t / 0.66, 0.4, 5) : KINDS[this.pen].seconds;

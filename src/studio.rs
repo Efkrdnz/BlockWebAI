@@ -142,7 +142,9 @@ How turns count, in degrees, added to what you see: the creature looks towards n
 Answer with nothing but this JSON:
 {{"weight": 0.6, "hips": [[0, 0, 0, 0], [0.4, 0, -1.5, 0.5]], "bones": [{{"bone": "chest", "keys": [[0, 0, 0, 0], [0.35, 6, -4, 0]]}}]}}
 Every key is [second, x, y, z]."#, names.join(", "), if asked["loop"] == true { format!("It repeats every {seconds:.2} seconds without a seam: the last moment flows into the first, so do not write one at {seconds:.2}.") } else { format!("It takes {seconds:.2} seconds and begins and ends with zeros.") })).await.ok_or_else(|| t("error.noAnswer"))?;
-    Ok(sound(&answer, &names, seconds, asked["size"].as_f64().unwrap_or(32.0)))
+    let touch = sound(&answer, &names, seconds, asked["size"].as_f64().unwrap_or(32.0));
+    if touch["bones"].as_array().is_none_or(Vec::is_empty) { return Err(t("error.noAnswer")) }
+    Ok(touch)
 }
 /// Only what a body can do, whatever the answer says.
 fn sound(answer: &Value, names: &[String], seconds: f64, size: f64) -> Value {

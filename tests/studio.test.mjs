@@ -3,11 +3,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vector3 } from 'three';
 import { chainOf, makeBody, place, restPose, twin } from '../ui/studio/body.js';
-import { compose } from '../ui/studio/compose.js';
+import { compose, cornersOf } from '../ui/studio/compose.js';
+import { animationOf } from '../ui/studio/keys.js';
 import { joints, poseFrom, sight } from '../ui/studio/likeness.js';
+import { ready } from '../ui/studio/ready.js';
+import { clipsOf, fresh, HEADINGS, pack, printOf, unpack, work } from '../ui/studio/sketch.js';
 import { clean, turning } from '../ui/studio/stroke.js';
+import { clipOf } from '../ui/studio/view.js';
 
-const bone = (name, parent, origin, from, to, rest = [0, 0, 0]) => ({ name, parent, origin, rest, box: from && [from, to] });
+const bone = (name, parent, origin, from, to, rest = [0, 0, 0]) => ({ name, uuid: name, parent, origin, rest, box: from && [from, to] });
 /** A plain creature on two legs with a cloak and a club. */
 const troll = () => makeBody([
 	bone('root', -1, [0, 0, 0]), bone('body', 0, [0, 20, 0], [-6, 18, -3], [6, 24, 3]), bone('chest', 1, [0, 24, 0], [-8, 24, -4], [8, 38, 4]), bone('head', 2, [0, 38, 0], [-4, 38, -5], [4, 46, 3]),
@@ -58,4 +62,40 @@ test('a pose comes back out of its own picture', () => {
 	const seen = place(body, bent), marks = joints(body).map((j) => { const p = new Vector3(...j.grip).applyMatrix4(seen[j.bone].m); return { ...j, x: p.dot(look.right) * 7 + 300, y: 500 - p.y * 7 }; });
 	const { miss } = poseFrom(body, marks, { yaw: 90 });
 	assert.ok(miss < 6, `${miss} degrees`);
+});
+
+/** Something on four legs, each with a knee. */
+function animal() {
+	const bones = [['body', null, [0, 11, 0], [[-3, 8, -8], [3, 15, 8]]], ['neck', 'body', [0, 13, -8], [[-2, 11, -11], [2, 16, -7]]], ['head', 'neck', [0, 14, -11], [[-3, 12, -16], [3, 18, -10]]], ['jaw', 'head', [0, 13, -15], [[-1, 12, -20], [1, 14, -16]]], ['tail', 'body', [0, 14, 8], [[-1, 6, 8], [1, 14, 10]]]];
+	for (const [z, row] of [[-6, 'front'], [6, 'back']]) for (const [x, side] of [[-2, 'left'], [2, 'right']]) bones.push([`${side}_${row}_leg`, 'body', [x, 9, z], [[x - 1, 5, z - 1], [x + 1, 10, z + 1]]], [`${side}_${row}_shin`, `${side}_${row}_leg`, [x, 5, z], [[x - 1, 1.5, z - 1], [x + 1, 5, z + 1]]], [`${side}_${row}_paw`, `${side}_${row}_shin`, [x, 1.5, z], [[x - 1, 0, z - 2], [x + 1, 1.5, z + 1]]]);
+	return makeBody(bones.map(([name, parent, origin, box]) => ({ name, uuid: name, parent: bones.findIndex(([other]) => other === parent), origin, rest: [0, 0, 0], box })));
+}
+test('ready-made movements fit two legs and four, and no foot goes through the floor', () => {
+	for (const body of [troll(), animal()]) for (const heading of Object.keys(HEADINGS)) {
+		const given = ready(body, heading), clip = { ...fresh(heading), ...unpack(body, given) }, made = work(body, clip, {}), feet = cornersOf(body, (b) => b.role === 'leg' && b.end), p = new Vector3();
+		const floor = Math.min(...feet.map(({ i, at }) => p.copy(at).applyMatrix4(place(body, restPose(body))[i].m).y));
+		for (const pose of made.frames) {
+			assert.ok(pose.rot.every(Number.isFinite), heading);
+			const at = place(body, pose), low = Math.min(...feet.map(({ i, at: corner }) => p.copy(corner).applyMatrix4(at[i].m).y));
+			if (heading !== 'death') assert.ok(low > floor - body.size * 0.02, `${heading}: ${low}`);
+		}
+		if (clip.loop) assert.deepEqual(made.frames.at(-1), made.frames[0]);
+		if (heading === 'death') assert.ok(made.stays);
+		// It comes back from the file as it was, and from the notes as well.
+		let n = 0;
+		const back = clipOf(body, animationOf(body, made, { name: HEADINGS[heading], loop: clip.loop, id: () => `k${n++}` }));
+		const off = (other, most) => made.frames.forEach((pose, j) => pose.rot.forEach((angle, c) => assert.ok(Math.abs(angle - other.frames[j].rot[c]) < most, `${heading} ${j} ${c}`)));
+		off(back, 0.35);
+		off(work(body, { ...fresh(heading), ...unpack(body, JSON.parse(JSON.stringify(pack(body, clip)))) }, {}), 3);
+	}
+});
+test('a walk says how far it goes, and a changed copy of a movement is told from the one that was drawn', () => {
+	const body = animal(), clip = { ...fresh('walk'), ...unpack(body, ready(body, 'walk')) }, made = work(body, clip, {}), id = () => 'k';
+	const walk = animationOf(body, made, { name: 'move.walk', loop: true, id });
+	assert.ok(walk.blockwebai.stride > 4 && walk.blockwebai.stride < 20, walk.blockwebai.stride);
+	const sketches = { [printOf(walk)]: pack(body, clip) }, known = (animation) => clipsOf(body, { animations: [animation] }, sketches).find(({ heading }) => heading === 'walk');
+	assert.deepEqual([known(walk).under, known(walk).strokes.length], [false, 4]);
+	const other = structuredClone(walk);
+	Object.values(other.animators)[0].keyframes[0].data_points[0].x = '33';
+	assert.deepEqual([known(other).under, known(other).strokes.length], [true, 0], 'somebody has worked on it since: it is taken as it is');
 });

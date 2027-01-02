@@ -74,7 +74,7 @@
 }
 @media (max-width: 860px) {
 	.studio {
-		height: auto; min-height: calc(100dvh - 68px); grid-template: auto / minmax(0, 1fr); --label: 58px;
+		height: auto; min-height: calc(100dvh - 68px); grid-template: auto / minmax(0, 1fr); --label: 68px;
 		& > .head { padding-inline: 12px; flex-wrap: wrap; }
 		& > .head h1 { flex: 1; }
 		& .keep { order: 1; }
@@ -83,10 +83,12 @@
 		& .pens { padding: 0 8px; }
 		& .pen { flex: 0 0 118px; }
 		& .time { padding-inline: 12px; }
-		& .go { gap: 5px; }
-		& .go button { padding-inline: 10px; }
-		& .clock { min-width: 0; font-size: 13px; }
+		& .go { gap: 4px; }
+		& .go .gap { display: none; }
+		& .go button { padding-inline: 7px; font-size: 14px; }
+		& .clock { min-width: 0; font-size: 12px; }
 		& .rows { max-height: none; }
+		& .push { position: static; margin: 0; padding: 0; background: none; border: 0; }
 		& .side { grid-column: 1; grid-row: auto; border: 0; overflow: visible; padding: 16px 14px 40px; }
 		& .hint { max-width: none; top: auto; bottom: 10px; left: 12px; right: 12px; font-size: 14px; padding: 9px 12px; }
 		& .hint strong { font-size: 15px; }

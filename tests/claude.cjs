@@ -119,6 +119,9 @@ async function turn(tools, text, count) {
 	}
 	if (!tools) {
 		seen({ look: text, count });
+		// The two questions of the animation studio.
+		if (text.includes('is to take the same pose')) return say({ type: 'result', is_error: false, result: 'Here: {"yaw": 400, "joints": {"hips": {"x": 50, "y": 60}, "head": {"x": 50, "y": -9}, "left_arm": {"x": 40, "y": 30, "hidden": true}, "nobody": {"x": 1, "y": 1}}}' });
+		if (text.includes('You animate creatures')) return say({ type: 'result', is_error: false, result: '{"weight": 0.8, "hips": [[0.2, 0, -900, 0]], "bones": [{"bone": "chest", "keys": [[0, 0, 0, 0], [0.4, 8, 0, 0]]}, {"bone": "left_foot", "keys": [[0, 9, 9, 9]]}]}' });
 		if (text.includes('Above are designs for it')) return say({ type: 'result', is_error: false, result: '{"best": "b", "why": "It is broad.", "improve": ["Break the tip."]}' });
 		if (text.includes('has typed this into a program')) return say({ type: 'result', is_error: false, result: JSON.stringify(text.includes('from this episode') ? { things: ['Spear', 'Orb', 'Blade'].map((name) => ({ name, brief: `high detail ${name}`, kind: 'item' })), unseen: text.includes('have none') ? null : 'this episode' } : { things: [{ name: 'One', brief: 'one', kind: 'item' }], unseen: null }) });
 		// The order of a film, and what it thinks of the film.

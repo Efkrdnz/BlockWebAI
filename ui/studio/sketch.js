@@ -30,7 +30,8 @@ export function clipsOf(body, model, sketches = {}) {
 	const taken = new Set(), clips = [], list = model.animations ?? [];
 	const made = (animation, heading, id) => {
 		const known = sketches[printOf(animation)];
-		return { ...fresh(id, { heading, name: animation.name, seconds: clipOf(body, { ...animation, animators: {} }).seconds, loop: animation.loop === 'loop', under: true, animation }), ...(known ? { ...unpack(body, known), animation: known.animation ?? null, was: animation } : { was: animation }) };
+		const own = known ? { ...unpack(body, known), animation: known.animation ?? null } : { seconds: clipOf(body, animation).seconds, loop: animation.loop === 'loop', under: true, animation };
+		return { ...fresh(id), ...own, id, heading, name: animation.name, was: animation, changed: false };
 	};
 	for (const [heading, name] of Object.entries(HEADINGS)) {
 		const found = list.find((one) => !taken.has(one) && MEANS[heading].test(one.name.split('.').at(-1).toLowerCase())) ?? list.find((one) => !taken.has(one) && MEANS[heading].test(one.name.toLowerCase()));

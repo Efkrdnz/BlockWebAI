@@ -276,7 +276,7 @@ test('three pictures become three models, two at a time, without another word', 
 	mood({ picky: true, slow: 700 });
 	// A weapon is made from a file, a creature with the engine's own tools.
 	for (const [file, wish, kind] of [['mor-kılıç.png', 'Thinner', ''], ['axe.png', '', 'creature'], ['çekiç.png', '', 'creature']]) {
-		const answer = await me.get(`/api/new?${new URLSearchParams({ file, wish, kind, quick: false })}`, { method: 'POST', body: picture });
+		const answer = await me.get(`/api/new?${new URLSearchParams({ file, wish, kind, quick: false, ...(kind ? { way: 'geckolib-1.21.1' } : {}) })}`, { method: 'POST', body: picture });
 		assert.equal(answer.status, 200, await answer.clone().text());
 		ids.push((await answer.json()).id);
 	}
@@ -387,6 +387,47 @@ test('an item without any other mod is written by the program itself', { skip: w
 	assert.equal((await job(creature)).made.way, 'geckolib-1.21.1');
 	await me.call('remove', creature);
 	await me.call('remove', other);
+	await me.call('settings', { made: 'geckolib-1.21.1' });
+});
+
+test('a model from elsewhere is animated in the studio and goes into the mod as a creature', { skip: windows || RUN.length > 0 }, async () => {
+	await me.call('settings', { made: 'plain-1.21.1' });
+	const bring = (name, text) => me.get(`/api/new?file=${name}`, { method: 'POST', body: text });
+	assert.equal((await bring('broken.bbmodel', '{"elements": 3}')).status, 400);
+	const side = { uv: [0, 0, 2, 2], texture: 0 }, red = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==';
+	const model = { meta: { format_version: '5.0' }, resolution: { width: 16, height: 16 }, groups: [{ uuid: 'b', name: 'body', origin: [0, 8, 0] }, { uuid: 'h', name: 'head', origin: [0, 16, 0] }], outliner: [{ uuid: 'b', children: ['c', { uuid: 'h', children: ['d'] }] }],
+		elements: ['c', 'd'].map((uuid, n) => ({ uuid, type: 'cube', from: [-2, n * 16, -2], to: [2, n * 16 + 8, 2], faces: Object.fromEntries(['north', 'east', 'south', 'west', 'up', 'down'].map((name) => [name, side])) })), textures: [{ name: 'x.png', source: `data:image/png;base64,${red}` }], animations: [{ uuid: 'old', name: 'misc.idle', loop: 'loop', length: 2, animators: {} }] };
+	const { id } = await (await bring('stone_golem.bbmodel', JSON.stringify(model))).json();
+	const brought = await job(id);
+	assert.deepEqual([brought.state, brought.name, brought.made, brought.versions.length], ['done', 'Stone golem', { kind: 'creature', way: 'plain-1.21.1' }, 1], 'nothing is asked and nobody works on it');
+	assert.equal(await me.call('studio', id), null);
+	await me.call('studioNotes', id, { v: 1, sketches: {} });
+	assert.deepEqual(await me.call('studio', id), { v: 1, sketches: {} });
+
+	const walk = { uuid: 'w', name: 'move.walk', loop: 'loop', length: 1, blockwebai: { stride: 20 }, animators: { h: { name: 'head', type: 'bone', keyframes: [0, 0.5, 1].map((time) => ({ channel: 'rotation', time, interpolation: 'linear', data_points: [{ x: time === 0.5 ? '10' : '0', y: '0', z: '0' }] })) } } };
+	assert.equal(await me.call('studioSave', id, 1, [walk], []), 2);
+	const after = await job(id), saved = await (await me.get(after.versions.at(-1).url)).json();
+	assert.deepEqual(saved.animations.map(({ name }) => name), ['misc.idle', 'move.walk']);
+	assert.deepEqual([after.versions.at(-1).title, after.state], ['@title.animated', 'done']);
+	await assert.rejects(me.call('studioSave', id, 1, [{ name: 'x' }], []), /missing or wrong/);
+
+	const asked = { picture: `data:image/png;base64,${red}`, wide: 100, tall: 100, joints: ['hips', 'head', 'left_arm', 'left_hand'] };
+	assert.deepEqual(await me.call('studioPose', id, asked), { yaw: 180, joints: { hips: { x: 50, y: 60, hidden: false }, head: { x: 50, y: 0, hidden: false }, left_arm: { x: 40, y: 30, hidden: true } } });
+	assert.deepEqual(await me.call('studioFinish', id, { picture: asked.picture, bones: ['chest'], seconds: 1, size: 40, about: 'A blow.' }), { weight: 0.8, hips: [[0.2, 0, -10, 0]], bones: [{ bone: 'chest', keys: [[0, 0, 0, 0], [0.4, 8, 0, 0]] }] });
+	await assert.rejects(me.call('studioPose', id, { ...asked, picture: 'data:image/png;base64,AAAA' }), /missing or wrong/);
+
+	const zip = Buffer.from(await (await me.get(`/api/files/${id}`)).arrayBuffer()).toString('latin1');
+	for (const part of ['AnimatedMobs.java', 'assets/my_mod/animated_mobs/stone_golem/mob.json', 'readme.txt']) assert.ok(zip.includes(part), part);
+	assert.ok(!zip.includes('models/item'), 'a creature is no item');
+	const mod = join(home, 'golem mod');
+	mkdirSync(join(mod, 'src/main/java'), { recursive: true });
+	writeFileSync(join(mod, 'build.gradle'), 'net.neoforged.moddev');
+	writeFileSync(join(mod, 'gradle.properties'), 'mod_id=golems\nminecraft_version=1.21.1\n');
+	const { files } = await me.call('save', id, { folder: mod }), mob = JSON.parse(readFileSync(join(mod, files.find((file) => file.endsWith('mob.json'))), 'utf8'));
+	assert.deepEqual([mob.head, Object.keys(mob.animations), mob.animations.walk[0].stride, mob.animations.walk[0].loop], [1, ['idle', 'walk'], 20, 1]);
+	writeFileSync(join(mod, 'gradle.properties'), 'mod_id=golems\nminecraft_version=1.21.4\n');
+	await assert.rejects(me.call('save', id, { folder: mod }), /1\.21\.1 only/);
+	await me.call('remove', id);
 	await me.call('settings', { made: 'geckolib-1.21.1' });
 });
 

@@ -167,7 +167,7 @@ export function compose(body, clip, { fps = 60 } = {}) {
 	if (clip.fall) lift(body, all, { fps, loop });
 	for (const fix of fixes) amend(body, all, fix, { fps, loop, seconds });
 	gaze(body, all, before, drawn);
-	if (!clip.fall) stand(body, all, before, drawn);
+	if (!clip.fall) stand(body, all, before, drawn, loop);
 	if (!clip.under || strokes.length || fixes.length) hang(body, all, { fps, loop, soft: clip.under ? 0 : clip.soft });
 	if (loop) all[frames - 1] = copyPose(all[0]);
 	return { fps, frames: all, seconds, loop, report, shape };
@@ -249,7 +249,8 @@ function step(body, all, stroke, { first, count, before }) {
 		const far = to.clone().sub(frames[hip].p), d = far.length(), a = leg * 0.93, most = leg * 0.985;
 		if (d > a) to.copy(frames[hip].p).addScaledVector(far, (a + (most - a) * (1 - Math.exp(-(d - a) / (most - a)))) / d);
 		joints.forEach((i, c) => { if (kept) pose.rot.set(kept[c], i * 3); for (let d = 0; d < 3; d++) like.rot[i * 3 + d] = before[0].rot[i * 3 + d] * 0.25 + pose.rot[i * 3 + d] * 0.75; });
-		reachFor(body, pose, joints, [{ bone, grip: zero, to }], like, { steps: kept ? 8 : 25, ease: 0.012 });
+		for (const i of joints) if (body.bones[i].hinge && pose.rot[i * 3] * body.bones[i].hinge < 4) pose.rot[i * 3] = 8 * body.bones[i].hinge;
+		reachFor(body, pose, joints, [{ bone, grip: zero, to }], like, { steps: kept ? 14 : 40, ease: 0.003 });
 		kept = joints.map((i) => pose.rot.slice(i * 3, i * 3 + 3));
 		frames = place(body, pose, frames);
 		const sole = turn.multiply(still[bone].q);
@@ -286,7 +287,7 @@ function gaze(body, all, before, drawn) {
 	});
 }
 /** Feet nobody has drawn on stay where they stood, however the hips move. */
-function stand(body, all, before, drawn) {
+function stand(body, all, before, drawn, loop) {
 	const legs = body.bones.filter((b) => b.role === 'leg' && b.first && !drawn.has(b.i)).map((b) => {
 		const chain = [b.i];
 		for (let next; (next = body.bones[chain.at(-1)].children.find((c) => body.bones[c].role === 'leg')) !== undefined;) chain.push(next);
@@ -303,9 +304,17 @@ function stand(body, all, before, drawn) {
 			if (a[foot].p.distanceTo(b[foot].p) < 1e-4 && a[foot].q.angleTo(b[foot].q) < 1e-4) { kept = null; return; }
 			if (kept) joints.forEach((i, c) => pose.rot.set(kept[c], i * 3));
 			for (const i of joints) for (let d = 0; d < 3; d++) like.rot[i * 3 + d] = before[j].rot[i * 3 + d] * 0.2 + pose.rot[i * 3 + d] * 0.8;
+			// A leg that is quite straight does not know which way to bend.
+			for (const i of joints) if (body.bones[i].hinge && pose.rot[i * 3] * body.bones[i].hinge < 4 && a[foot].p.distanceTo(a[joints[0]].p) > b[foot].p.distanceTo(a[joints[0]].p)) pose.rot[i * 3] = 5 * body.bones[i].hinge;
 			reachFor(body, pose, joints, [{ bone: foot, grip: zero, to: b[foot].p.clone() }], like, { steps: kept ? 8 : 20, ease: 0.015 });
 			kept = joints.map((i) => pose.rot.slice(i * 3, i * 3 + 3));
-			if (chain.length > 1) { a = place(body, pose, a); pose.rot.set(anglesFor(body, foot, b[foot].q, a[body.bones[foot].parent].q, [0, 0, 0]), foot * 3); }
+		});
+		// A leg that was quite straight bends all at once. That is spread over a few moments, and the sole is laid flat afterwards.
+		const was = all.map((pose) => joints.map((i) => Array.from(pose.rot.slice(i * 3, i * 3 + 3)))), last = all.length - 1;
+		if (!was.some((one, j) => one.some((v, c) => v.some((x, d) => Math.abs(x - before[j].rot[joints[c] * 3 + d]) > 1e-4)))) continue;
+		all.forEach((pose, j) => {
+			joints.forEach((i, c) => { for (let d = 0; d < 3; d++) { let sum = 0, w = 0; for (let k = -4; k <= 4; k++) { const n = loop ? (((j + k) % last) + last) % last : clamp(j + k, 0, last), g = Math.exp((-k * k) / 5); sum += was[n][c][d] * g; w += g; } pose.rot[i * 3 + d] = sum / w; } });
+			if (chain.length > 1) { a = place(body, pose, a); b = place(body, before[j], b); pose.rot.set(anglesFor(body, foot, b[foot].q, a[body.bones[foot].parent].q, [0, 0, 0]), foot * 3); }
 		});
 	}
 }

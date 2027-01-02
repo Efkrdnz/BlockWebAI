@@ -443,7 +443,7 @@ Above are designs for it, {order}: {}. Each in colour, as a black outline, and a
 
 {}
 
-Pick the one you would recognise and want at first sight. Then say how to make it clearly better: what to leave out or make smaller, what to make larger, the one thing to look at first, air between the parts, and only then what is missing in detail, in colour and in contrast.
+Pick the one a player would pay for and show around, not the one that is easiest to read. Then say how to make it clearly better: where it is still a usual weapon with something put on it, where the line is stiff, fat or toy-like, which parts do not carry the idea yet and what of it belongs there, where the light should come from, and what hides something else.
 
 Answer with nothing but this JSON:
 {{"best": "its name", "why": "one sentence", "improve": ["a concrete instruction with sizes or proportions", "..., five at most"]}}"#, names.join(", "), craft::page("taste.md").trim())).await?;

@@ -1,8 +1,8 @@
 What makes such a piece worth paying for, in this order:
-1. Read in one second, also as a black outline and in the slot: it is plainly what was asked for, and plainly a thing one fights, works or plays with. The end that does the work (blade, head, bow) is large, clear and unobstructed; nothing beside it is louder.
-2. One idea that a player would tell a friend, told by one large figure or object that is part of how the thing is built, not laid on top of it.
-3. Order: one thing to look at first, two or three others after it, each with air around it, then small things to find from near. What could be left out without loss is clutter and counts against it, however well made it is.
-4. Colours: three or four materials that stand apart at a glance, two that touch are never alike; one rare bright accent exactly where the story happens, large enough to be seen in the slot.
-5. The idea and the finish go through the whole thing: a rich head on a bare stick, or a worked hilt under an empty blade, is half a weapon.
-6. Something uneven that has a reason; the back thought through like the front.
-Against it count: an outline like a hundred others, a plain blade on a plain hilt, a heap of good ideas that compete, parts that hide each other, brown beside brown, everything evenly spaced, thin sticks with a blob at the end, empty areas that look unfinished.
+1. The thing IS the idea. Its own working parts are made of it: the blade is the hull of a wreck, the head of the hammer is a living fungus with its roots still on. A usual weapon with a figure, a skull or a hat put on the guard is a usual weapon in a costume, and loses however well the figure is made.
+2. It is still seen in one second, also as a black outline and in the slot, that it is what was asked for and what end does the work.
+3. Rich, with an order. Three layers: one large line or body; a second layer of form in it that tells how it is built or grown (planks, ribs, roots, plates, struts, windows); small things to find from near. Something is found in every hand's width, grip and pommel included. Detail that follows the large line is wealth; only what hides another part, or stands beside the idea without belonging to it, is clutter.
+4. Elegant and wild rather than sturdy and round: a long line with a bend, thick against thin, ends that taper, split or curl, gaps of air, branches that go their own way. Short, fat, evenly thick, smooth and round looks like a toy.
+5. Colours of a real old thing: dark, worn and deep for most of it, broken by lighter worn edges, two or three materials that stand apart in brightness, and one rare colour that shines from INSIDE, through a crack, a window, a rib. Large clean areas of a bright primary colour look like plastic.
+6. Uneven for a reason; the back thought through like the front.
+Against it count: an outline like a hundred others, a cartoon of the thing, a figure stuck on, a plain handle under a rich head, one flat even colour over a large part, everything evenly spaced, parts that hide each other, dark beside equally dark so that the form is lost.

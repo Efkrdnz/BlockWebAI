@@ -60,7 +60,7 @@ say(!existsSync(note), 'and leaves nothing behind');
 // From here on a stand-in plays Claude Code: the pages, the engine and Blockbench are the real ones.
 const bin = join(homedir(), '.local/bin'), seen = join(homedir(), 'standin');
 for (const folder of [bin, seen]) mkdirSync(folder, { recursive: true });
-writeFileSync(join(seen, 'mood.json'), JSON.stringify({ slow: 4000 }));
+writeFileSync(join(seen, 'mood.json'), JSON.stringify({ slow: 4000, real: true }));
 copyFileSync(resolve('tests/lantern/order.json'), join(seen, 'order.json'));
 // A finished model with 254 cubes, made in this program, for its build video.
 const shelf = join(home, 'desks/lantern'), at = Date.now();

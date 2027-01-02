@@ -83,6 +83,12 @@ if (BROWSERS.edge) {
 await open();
 await film('in the open window', { own: true }, 20);
 await close();
+// A computer that lets no browser start out of sight: this one ends at once, with a fault and without one.
+for (const [name, program] of [['after a browser that fails at once', 'where.exe'], ['after a browser that ends at once', 'hostname.exe']]) {
+	await open({ BLOCKWEBAI_UNSEEN: `C:\\Windows\\System32\\${program}` });
+	await film(name, {}, 20);
+	await close();
+}
 if (existsSync(log)) { cpSync(log, join(out, 'log.txt')); console.log(readFileSync(log, 'utf8').slice(-12000)); }
 writeFileSync(join(out, 'result.txt'), `${lines.join('\n')}\n`);
 process.exit(lines.some((line) => line.startsWith('NO')) ? 1 : 0);

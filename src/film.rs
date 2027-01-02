@@ -151,7 +151,9 @@ impl Stage {
     async fn open(app: &Arc<App>, choice: &Choice) -> Answer<Stage> {
         if choice.own { return Stage::wait(app, choice, None).await }
         let mut last = "@film.noBrowser".to_string();
-        for program in launch::browsers() {
+        // A test may name another program, to see what happens where none gets to start.
+        let browsers = std::env::var_os("BLOCKWEBAI_UNSEEN").map_or_else(launch::browsers, |own| vec![own.into()]);
+        for program in browsers {
             for place in places(app) {
                 match Stage::wait(app, choice, Some((&program, &place))).await {
                     Ok(stage) => return Ok(stage),
@@ -323,7 +325,20 @@ async fn make(session: &Arc<Session>, n: u32, choice: &Choice) -> Answer<Reel> {
     let name = app.name_of(session)?;
     let content = session.version(n)?;
     let model = json!([{ "content": content, "name": name }]);
-    let mut stage = Stage::open(&app, choice).await?;
+    let mut choice = choice.clone();
+    let mut stage = match Stage::open(&app, &choice).await {
+        Ok(stage) => stage,
+        // Some computers let no program start a browser out of sight. The window that is open can draw the video too.
+        Err(problem) if !choice.own && ["@film.noStart", "@film.noPage"].iter().any(|one| problem.starts_with(one)) && app.window().is_some() => {
+            choice.own = true;
+            if let Some(film) = session.film.lock().unwrap().as_mut() { film.choice.own = true }
+            session.changed();
+            app.note("film: the open window draws it instead");
+            Stage::open(&app, &choice).await.map_err(|_| problem)?
+        }
+        Err(problem) => return Err(problem),
+    };
+    let choice = &choice;
     let opened = stage.ask("open", model.clone()).await?;
     let folder = session.folder.join("films");
     fs::create_dir_all(&folder).map_err(say(lang::t("error.folder")))?;

@@ -492,7 +492,10 @@ test('a second film uses the same order, waits its turn, can be called off and r
 		return (await job(id)).filmProblem;
 	};
 	const tries = filmed().filter(({ folder }) => folder).length;
+	// The open window is to draw it then. This one says that it cannot.
+	const drawn = me.until(() => me.news.find(({ event }) => event === 'film'), 'the open window is asked').then(() => me.news.findLast(({ event }) => event === 'film')).then(({ data }) => me.get(`/film/${data.key}/said`, { method: 'POST', headers: { origin: base }, body: '!not here' }));
 	assert.match(await fault({ dead: true }), /^@film\.noStart\|/);
+	assert.ok((await drawn).ok);
 	assert.equal(filmed().filter(({ folder }) => folder).length, tries + 2, 'it has tried another folder too');
 	assert.match(readFileSync(join(home, '.program/log.txt'), 'utf8'), /ended after .* 3\n\s+no right to write here/);
 	assert.equal(await fault({ broken: true }), '@film.pageBroke|the plugins did not come');

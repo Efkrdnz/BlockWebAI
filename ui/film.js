@@ -49,7 +49,8 @@ export function filmed(job, state, version) {
 		return h('.film', h('h3', t('film.name')),
 			h('.state', h('span.spin'), h('span', filming(film))),
 			h('progress', { max: 1, value: film.phase === 'filming' ? film.done : 0, 'aria-label': t('film.name') }),
-			h('p.dim-text.small', film.phase === 'filming' && minutes > 0 ? t('film.left', { n: minutes }) : t(film.choice.own ? 'film.keepOpen' : 'film.background')),
+			film.phase === 'filming' && minutes > 0 ? h('p.dim-text.small', t('film.left', { n: minutes })) : null,
+			h('p.dim-text.small', t(film.choice.own ? 'film.keepOpen' : 'film.background')),
 			h('.row', h('button', { onclick: () => quietly(ask('filmStop', job.id)) }, t('sheet.cancel'))));
 	}
 	// A browser that cannot be started unseen still has this window.

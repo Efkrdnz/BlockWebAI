@@ -79,6 +79,32 @@ class Maker:
     def hold(s, body):
         at, point, edge = s.C['HOLD']['body' if body else 'eye']; at = np.array(at, float); R = aim(point, edge); T = 5.6; w = lambda t, *q: sum(a * math.sin(2 * math.pi * n * t / T + p) for a, n, p in q); S = STAND[s.hands]; lp = lambda x, amp: (lambda t: np.array(x, float) + np.array(amp, float) * math.sin(4 * math.pi * t / T)); c = s.clip('hold', T, body, (lp(S[0], (.05, .16, 0, .6, .3, 0)), lp(S[1], (1, 1, .2)), lp(S[2], (0,) * 4), lp(S[3], (0,) * 4)))
         s.lead(c, lambda t: (at + np.array((w(t, (.14, 1, .3), (.05, 3, 1)), w(t, (.24, 2, 0), (.08, 1, 2)), w(t, (.12, 1, 1.7)))), about((1, 0, 0), w(t, (1.4, 2, .8), (.4, 3, 0))) @ about((0, 0, 1), w(t, (1.3, 1, .5), (.5, 2, 2.2))) @ R), body); return c
+    def width(s, u, near=5.):
+        """how far the weapon reaches to its back (+) and to its edge (-) at a place along it"""
+        q = [b['quads'][k + i:k + i + 2] for b in s.st.data['bones'] if not b.get('hidden') for k in range(0, len(b['quads']), 26) for i in (0, 3, 6, 9)]; x = [a for a, y in q if abs(y - u) < near]
+        return (max(x), min(x)) if x else (1., -1.)
+    def inspect(s, body):
+        """the player looks at it: across the view, a slow turn to the light, the other side, a spin round the fist, home. One hand free: it runs along the back of the blade"""
+        at, point, edge = s.C['HOLD']['body' if body else 'eye']; at = np.array(at, float); R = aim(point, edge); two = s.hands == 2; T = s.C.get('INSPECT', 6.2 if two else 6.6); S = STAND[s.hands]
+        far = max((b['quads'][q + 1] for b in s.st.data['bones'] for q in range(0, len(b['quads']), 26)), default=100) - s.R[1]; reach = far * s.size[body]
+        lie = (-.90, .40, -.16) if not two else (-.86, .44, -.26); A = np.array((9.0 - max(0, 22 - reach) * .2, -5.0, -15.5) if not body else (3.4, -2.6, -6.6), float)
+        if two: A = np.array((8.6, -7.6, -16.0) if not body else (2.4, -4.2, -5.4), float)
+        flat = aim(lie, (-.38, -.90, .10)); ax = unit(lie); w = Way(at, R); w.to(.05, 1.15, A, flat, a=3, b=4, bulge=(.4, .8, -.4))
+        w.to(1.1, 2.0, A + (.5, .5, .3), turn=(ax, 24), a=3, b=3); w.to(1.9, 2.8, A + (0, .2, 0), turn=(ax, -38), a=3, b=3)
+        w.to(2.75, 3.6, A + (-.3, -2.2 if two else 1.4, .2), turn=(ax, 194), a=3, b=3.4, bulge=(0, .8, 0)); w.to(3.6, 4.3, A + (0, -2.4 if two else .6, 0), turn=(ax, -12), a=3, b=3)
+        u = np.array((7.8, -5.4, -14.5) if not body else (6.4, -3.6, -5.2), float)
+        if two: w.to(4.25, T - .15, at, R, a=3, b=3.6, bulge=(.6, 2.2, .4))
+        else:
+            n = unit((.12, .10, 1.)) if not body else unit((1., .05, .25)); up = aim((-.10, .97, -.22), (-.55, -.10, -.83))          # the spin lies in the picture, so nothing comes near the eye
+            w.to(4.2, 4.75, u, up, a=3, b=3, bulge=(.3, -.5, .3)); w.to(4.70, 5.45, u + (0, .5, 0), turn=(n, -360), a=2.6, b=3.2, bulge=(0, 1.2, 0)); w.to(5.5, T - .1, at, R, a=3, b=4)
+        L = [Line(S[j]) for j in range(4)]
+        L[0].to(.1, 1.2, np.array(S[0]) + (.2, .3, .2, 4, -1, 1)).to(T - 1.3, T - .1, S[0]); L[1].to(.1, 1.2, np.array(S[1]) + (-4, 4, 1)).to(2.8, 3.6, np.array(S[1]) + (2, 6, -2)).to(T - 1.3, T - .1, S[1])
+        c = s.clip('inspect', T, body, L); s.lead(c, w, body)
+        if body: [c.head.key(t, turn=a, bend=b) for t, a, b in ((0, 0, 0), (1.1, 10, 14), (3.0, 4, 16), (3.8, 12, 12), (4.9, 6, 4), (T, 0, 0))] if hasattr(c.head, 'key') else None
+        if not two and not body:          # the free hand carries the blade from below and a little behind it
+            away = -np.sign((flat @ np.array((0, 0, 1.)))[2]) * s.turned; z = s.size[0]; m = lambda k: (s.turned * (s.width(s.R[1] + far * k)[1 if s.turned > 0 else 0] * s.turned - .9 / z), s.R[1] + far * k, away * 1.1 / z); h = c.left; sh = dict(shoulder=(-13, -24, 1))
+            h.away(0); h.away(.7); h.hold(1.3, c.W, m(.30), **sh); h.hold(2.55, c.W, m(.58), **sh); h.away(3.1); h.away(T)
+        return c
     def cut(s, i, body, lift=0.):
         V = 'body' if body else 'eye'; X = s.C['CUTS']; x = X[i]; k = s.tempo * x.get('tempo', 1.); nx = X[(i + 1) % len(X)] if i + 1 < len(X) else None; pl = plane(*x['plane']); a = x.get('start', 0); way = 1 if x['sweep'] > 0 else -1; fr, to, *bulge = [np.array(q, float) for q in x[V]]; T = 1.1 * k; N = .36 * k; h = s.C['HOLD'][V]; H = (np.array(h[0], float), aim(h[1], h[2]))
         if x['move'] != 'thrust': in_plane = lambda d: d - pl[2] * (d @ pl[2]) * (1 - x.get('drift', .35)); to = fr + in_plane(to - fr); bulge = [in_plane(bulge[0])] if bulge else []          # the hand runs along with the cut, so the edge stays ahead
@@ -109,6 +135,7 @@ class Maker:
         for body in (0, 1):
             s.hold(body)
             for i in range(len(s.C['CUTS'])): s.cut(i, body)
+            if s.C.get('INSPECT', 1): s.inspect(body)
         s.st.set(wait=s.C.get('WAIT', 1.6)); s.st.write(s.out); return s.notes
 # ------------------------------------------------------------------ usual chains
 ONE = '''HANDS, TEMPO = 1, {tempo}

@@ -212,6 +212,7 @@
 	"job.held": "In hand",
 	"job.strike": "Click to strike",
 	"job.strikeTap": "Tap to strike",
+	"job.inspect": "Look at it",
 	"job.wish": "Your wish: {wish}",
 	"job.pause": "Pause",
 	"job.stop": "Stop",

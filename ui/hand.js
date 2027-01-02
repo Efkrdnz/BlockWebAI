@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { paintHeld } from './model.js';
 
 /** Seconds: how long one clip turns into the next. */
-const INTO_CUT = 0.07, INTO_REST = 0.22;
+const INTO_CUT = 0.07, INTO_REST = 0.22, INTO_LOOK = 0.15;
 const mix = (a, b, k) => a.map((from, i) => from + (b[i] - from) * k);
 const smooth = (k) => k * k * (3 - 2 * k);
 
@@ -68,6 +68,7 @@ export class Hand {
 		this.context = canvas.getContext('2d');
 		this.#arms.add(this.#hands.right, this.#hands.left);
 		const strike = (event) => {
+			if (event.type === 'keydown' && event.key.toLowerCase() === 'n') return this.inspect();
 			if (event.type === 'keydown' ? event.key !== ' ' || event.repeat : event.button) return;
 			event.preventDefault();
 			canvas.focus({ preventScroll: true });
@@ -97,6 +98,10 @@ export class Hand {
 	strike(times = 1) {
 		this.#play.queued = Math.max(times, Number(this.#play.queued));
 	}
+	/** The player looks at it. In the game that comes by itself after a while, or with a key. */
+	inspect() {
+		if (this.#model?.stance.eyes.inspect && this.#play.name === 'hold_sheathed' && !this.#play.queued) this.#turnTo('inspect', INTO_LOOK, this.#now());
+	}
 	dispose() {
 		this.#end.abort();
 		clearTimeout(this.first);
@@ -121,9 +126,9 @@ export class Hand {
 	/** Which clip it is now, by the rules of the game. */
 	#step(now) {
 		const { eyes, combo } = this.#model.stance, play = this.#play, clip = eyes[play.name], age = now - play.start;
-		if (play.queued && (clip.loop || age >= Math.min(clip.next ?? 0.18, clip.length))) {
+		if (play.queued && (clip.loop || play.name === 'inspect' || age >= Math.min(clip.next ?? 0.18, clip.length))) {
 			play.queued = play.queued > 1 ? play.queued - 1 : false;
-			if (clip.loop) play.next = 0;
+			if (clip.loop || play.name === 'inspect') play.next = 0;
 			this.#turnTo(combo[play.next++ % combo.length], INTO_CUT, now);
 		} else if (!clip.loop && age >= clip.length) this.#turnTo('hold_sheathed', INTO_REST, now);
 	}

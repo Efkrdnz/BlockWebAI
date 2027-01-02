@@ -24,7 +24,7 @@ const press = (name, act, more = '') => h(`button${more}`, { onclick: () => {
 export class JobPage {
 	/** @param {string} id @param {{ home(): void, open(id: string): void, state(): any }} app */
 	constructor(id, app) {
-		Object.assign(this, { id, app, fixes: fixesOf(id), beside: false, held: false, handy: false, expert: null });
+		Object.assign(this, { id, app, fixes: fixesOf(id), beside: false, held: false, handy: false, looks: false, expert: null });
 		this.name = h('input.name-edit', { 'aria-label': t('job.name'), title: t('job.rename'), spellcheck: false, maxLength: 60, onchange: () => quietly(ask('rename', id, this.name.value)), onkeydown: (e) => e.key === 'Enter' && this.name.blur() });
 		this.modes = h('span.modes');
 		this.scene = h('.scene');
@@ -97,8 +97,9 @@ export class JobPage {
 			// Read off the picture they have no bones yet, and then the model knows its parts better.
 			if (parts.some(({ bones }) => bones.length)) model.join(parts.filter(({ bones }) => bones.length));
 			view.model = model;
-			if (this.handy !== !!model.stance && !this.comparing) {
-				this.handy = !!model.stance;
+			const [handy, looks] = [!!model.stance, !!model.stance?.eyes.inspect];
+			if ((this.handy !== handy || this.looks !== looks) && !this.comparing) {
+				Object.assign(this, { handy, looks });
 				if (!this.handy && this.held) this.held = false;
 				return void this.render(this.job, this.state), view.show(model, { clay: clayOf(version), ...(fresh ? FRONT : {}) }), view.play(!still.matches);
 			}
@@ -139,7 +140,8 @@ export class JobPage {
 			this.#load(this.views[0], version);
 		}
 		const under = !version ? '' : job.state === 'fixing' ? 'job.restStays' : this.comparing ? 'job.turnBoth' : this.held ? (small ? 'job.strikeTap' : 'job.strike') : this.beside || !fixable ? 'job.turn' : small ? 'job.turnTap' : 'job.turnClick';
-		show(this.under, [under], () => (under ? t(under) : null));
+		const looks = this.held && !this.comparing && this.looks;
+		show(this.under, [under, looks], () => (under ? [t(under), looks ? [' ', h('button.bare', { onclick: () => this.views[0].inspect() }, t('job.inspect'))] : null] : null));
 	}
 	#swing() {
 		const [view] = this.views;

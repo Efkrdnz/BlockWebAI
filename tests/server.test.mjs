@@ -579,7 +579,7 @@ test('Blockbench reaches its own folders only', { skip: windows || RUN.length > 
 	assert.equal((await file(own.key, 'write', `${folder}/not.txt`, 'merhaba')).status, 200);
 	assert.equal((await file(own.key, 'read', `${folder}/not.txt`)).text, 'merhaba');
 	assert.equal((await file(own.key, 'read', `${folder}/none.txt`)).status, 404);
-	assert.equal(JSON.parse((await file(own.key, 'list', refs)).text).length, 0);
+	assert.equal(JSON.parse((await file(own.key, 'list', refs)).text).length, readdirSync(refs).length, 'a design drawn in the meantime may lie there');
 	for (const path of [`${folder}/../desk.json`, `${dirname(folder)}/desk.json`, join(home, 'my mod/build.gradle'), '/etc/passwd', 'not.txt', '']) {
 		for (const what of ['read', 'write', 'stat', 'remove']) assert.equal((await file(own.key, what, path, 'x')).status, 403, `${what} ${path}`);
 	}

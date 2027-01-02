@@ -23,4 +23,4 @@ Rules: the weapon stays calm, the small parts live. Loose parts always late and 
 
 One effect is enough, two at most, and each has a cause on the weapon: a drip falls from a wound, a bolt jumps between two horns. The weapon must look finished with `look NAME --nofx`. Glow on a tenth of the surface; more only where the light IS the idea.
 
-Check with `look NAME --tick 12` once if something moves a lot; the rest shows in step 4.
+Check with `look NAME --tick 12` once if something moves a lot; the rest is seen when it is handed in.

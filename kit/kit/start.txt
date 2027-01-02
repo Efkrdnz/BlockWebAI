@@ -1,5 +1,5 @@
 from kit import *
-# Outlines only. u along the weapon (0 = pommel, tip = right), v up, cutting edge down. Parts are joined with |, cut out with -.
+# u along the weapon (0 = pommel, tip = right), v up, cutting edge down. Parts are joined with |, cut out with -.
 # The whole weapon is LENGTH units long. At least three ideas that differ in their SHAPE.
 IDEAS = {
     'one': poly([(0, -2), (34, -2), (34, 2), (0, 2)]) | poly([(34, -5), (100, -4), (120, 0), (100, 4), (34, 5)]),

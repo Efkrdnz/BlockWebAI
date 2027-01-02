@@ -7,7 +7,7 @@ use std::{env, sync::{Arc, LazyLock}};
 use tokio::{io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader}, net::TcpStream, sync::mpsc};
 
 /// What the AI reads first. The engine's own instructions follow; clients cut the whole at 4096 characters.
-const INSTRUCTIONS: &str = "You make a finished Minecraft model alone, from a picture or a few words. Call desk_task first: it holds the task and where the work stands. Then desk_references for the pictures, and desk_plan before you build. Hand in shape, texture and animation in turn with desk_submit and end your turn each time: the answer comes as the next message.";
+const INSTRUCTIONS: &str = "You make a finished Minecraft model alone, from a picture or a few words. Call desk_task first: it holds the task and where the work stands. Then desk_references, where it is listed, for the pictures, and desk_plan before you build. Hand in shape, texture and animation in turn with desk_submit and end your turn each time: the answer comes as the next message.";
 
 static DESK_TOOLS: LazyLock<Vec<Value>> = LazyLock::new(|| {
     let reads = |title: &str| json!({ "title": title, "readOnlyHint": true, "openWorldHint": false });

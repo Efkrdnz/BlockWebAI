@@ -53,7 +53,7 @@ def bolt(name, a, b, r, strikes=3, branches=2, width=.38, rough=.34, seed=0, res
     with on(name):
         for j, t in enumerate((12, -70)): t = math.radians(t); nn = np.array([*(nr * -math.sin(t)), math.cos(t)]); sheet(f'{name}_{j + 1}', rect(-.8, -R, L + .8, R), f, at=(*a, w), normal=nn, along=(*d, 0), live=True, k=k, cut=False)
 def mist(name, line, reach, r, side=-1, density=.5, seed=0, w=0, lean=(14, -18), speed=1., alpha=(150, 95), k=.6):
-    """cold mist, smoke or miasma that leaves a line and thins out to one side (side=-1: downwards for a line that runs towards the tip). Half see-through, leaves in a few places with gaps"""
+    """makes a bone called name of its own: cold mist, smoke or miasma that leaves a line and thins out to one side (side=-1: downwards for a line that runs towards the tip). Half see-through, leaves in a few places with gaps"""
     c = np.asarray(line, float)[:, :2]; a = c[-1] - c[0]; L = np.hypot(*a); a = a / L; n = np.array([-a[1], a[0]]) * side; zl, xl = (c - c[0]) @ n, (c - c[0]) @ a; _fxbone(name, (*((c[0] + c[-1]) / 2), w))
     with on(name):
         for j, le in enumerate(lean):

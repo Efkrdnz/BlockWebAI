@@ -664,6 +664,14 @@ mod tests {
         face.0[face.1.iter().position(|uv| *uv == at).unwrap()].clone()
     }
     #[test]
+    fn the_cuts_find_their_bones_again_or_stay_away() {
+        let clip = || json!({ "still": ["jaw"], "tracks": [{ "bone": "jaw", "channel": 0 }], "frames": [{ "bone": -1 }] });
+        let held = json!({ "blade": -1, "sheath": -2, "eyes": { "combo_1": clip() }, "body": { "combo_1": clip() } });
+        let done = numbered(held.clone(), &HashMap::from([("hull".to_string(), 0), ("jaw".to_string(), 3)])).unwrap();
+        assert_eq!((&done["eyes"]["combo_1"]["still"][0], &done["body"]["combo_1"]["tracks"][0]["bone"], &done["body"]["combo_1"]["frames"][0]["bone"]), (&json!(3), &json!(3), &json!(-1)));
+        assert!(numbered(held, &HashMap::from([("hull".to_string(), 0)])).is_none());
+    }
+    #[test]
     fn every_corner_and_its_paint() {
         let weapon = convert(&model()).unwrap();
         let data = &weapon.data;

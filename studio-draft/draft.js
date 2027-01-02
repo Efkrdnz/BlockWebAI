@@ -33,6 +33,8 @@ let clips = [fresh('idle', 'idle', { seconds: under.idle.seconds, loop: true }),
 }
 let at = 'attack', time = 0, playing = true, speed = 1, pen = 'hit', chosen = null, made = {}, past = [], count = 10, touched = false;
 const clip = () => clips.find((c) => c.id === at);
+/** Only what goes there and back fills a whole loop. Everything else happens once in it. */
+const whole = (c, s) => c.loop && s.kind === 'swing';
 const keep = () => { past.push(JSON.stringify(clips)); if (past.length > 60) past.shift(); };
 
 /** What an AI would answer about weight and the rest of the body, written beforehand for the draft. */
@@ -43,10 +45,10 @@ function touch(stroke) {
 }
 function work(c) {
 	const strokes = c.strokes.flatMap((s) => {
-		const one = { ...s, way: s.way.map(V), seconds: c.loop ? c.seconds : s.seconds };
+		const one = { ...s, way: s.way.map(V), seconds: whole(c, s) ? c.seconds : Math.min(s.seconds, c.seconds), start: whole(c, s) ? s.start : Math.min(s.start, c.seconds), back: c.loop ? true : s.back };
 		one.feel = { ...(c.finished ? touch(one) : { ...guess(body, one), sink: one.kind === 'hit' ? 0.03 : 0.008 }), weight: s.weight };
 		const pair = s.twin ? twin(body, s.bone) : -1;
-		return pair < 0 ? [one] : [one, { ...mirrored(one, pair), start: c.loop ? s.start + c.seconds / 2 : s.start, feel: { ...one.feel, turns: [] } }];
+		return pair < 0 ? [one] : [one, { ...mirrored(one, pair), start: c.loop ? (s.start + c.seconds / 2 / (whole(c, s) ? s.rounds : 1)) % c.seconds : s.start, feel: { ...one.feel, turns: [] } }];
 	});
 	const poses = c.poses.flatMap((p) => { const pose = (p.pose ??= poseFrom(body, p.marks, { yaw: p.yaw }).pose), q = { t: p.t, pose: { rot: Float64Array.from(Object.values(pose.rot)), pos: Float64Array.from(Object.values(pose.pos)) } }; return p.hold > 0.02 ? [q, { ...q, t: Math.min(c.seconds, p.t + p.hold) }] : [q]; });
 	return compose(body, { seconds: c.seconds, length: c.seconds, loop: c.loop, strokes, poses, fixes: c.fixes, under: under[c.id] });
@@ -162,7 +164,7 @@ const end = () => {
 		const start = c.loop ? l.t : l.t > c.seconds - 0.35 ? 0 : l.t, first = l.times[0], total = l.ways.reduce((s, p, i) => s + (i ? p.distanceTo(l.ways[i - 1]) : 0), 0);
 		let sum = 0; const drawn = l.ways.map((p, i) => ({ t: (l.times[i] - first) / 1000, s: (sum += i ? p.distanceTo(l.ways[i - 1]) : 0) / total }));
 		const seconds = pen === 'pace' ? clamp(drawn.at(-1).t / 0.66, 0.4, 5) : KINDS[pen].seconds;
-		const s = { id: ++count, bone: l.bone, grip: l.grip.toArray(), way: clean(l.ways).map((p) => p.toArray()), along: l.along.toArray(), kind: pen, start: +start.toFixed(2), seconds, reach: reachOf(pen, l.bone), back: true, weight: body.bones[l.bone].role === 'held' ? 0.75 : 0.5, pen: drawn };
+		const s = { id: ++count, bone: l.bone, grip: l.grip.toArray(), way: clean(l.ways).map((p) => p.toArray()), along: l.along.toArray(), kind: pen, start: +start.toFixed(2), seconds, reach: reachOf(pen, l.bone), back: true, weight: body.bones[l.bone].role === 'held' ? 0.75 : 0.5, rounds: Math.max(1, Math.round(c.seconds / 1.6)), pen: drawn };
 		c.strokes.push(s); chosen = { type: 'stroke', id: s.id };
 		if (!c.loop) c.seconds = Math.max(c.seconds, +(s.start + s.seconds + 0.15).toFixed(2));
 	}, { replay: !c.loop });
@@ -193,7 +195,7 @@ function draw() {
 	$('go').innerHTML = `<button class="main" data-do="play">${t(playing ? 'stop' : 'play')}</button><span class="clock" id="clock"></span><button data-do="half" ${pressed(speed < 1)} style="${speed < 1 ? 'background:var(--tape);color:var(--ink);border-color:var(--tape)' : ''}">${t('half')}</button><span class="gap"></span>${under[c.id] ? '' : `<button class="bare" data-do="shorter">${t('shorter')}</button><button class="bare" data-do="longer">${t('longer')}</button>`}<button data-do="undo" ${past.length ? '' : 'disabled'}>${t('undo')}</button>`;
 	const x = (v) => `${(100 * v) / c.seconds}%`;
 	$('rows').innerHTML = `<span>${t('poses')}</span><div class="row tall" data-row>${c.poses.map((p) => `<button class="shot" data-pose="${p.id}" style="left:${x(p.t)}" ${pressed(chosen?.id === p.id)} aria-label="${t('poses')}"><img src="${p.src}" alt=""></button>`).join('')}</div>
-		<span>${t('arrows')}</span><div class="row" data-row style="height:${Math.max(1, c.strokes.length) * 32 + 2}px">${c.strokes.map((s, i) => { const r = made[at].report.find((q) => q.stroke.id === s.id), w = c.loop ? c.seconds : s.seconds, l = c.loop ? 0 : s.start; return `<button class="bar" data-stroke="${s.id}" style="--c:${KINDS[s.kind].colour};left:${x(l)};width:${x(Math.min(w, c.seconds - l))};top:${2 + i * 32}px;bottom:auto;height:30px" ${pressed(chosen?.id === s.id)}>${i + 1} ${esc(part(s.bone))}${r?.hit ? `<u style="left:${(100 * (r.hit - s.start)) / w}%"></u>` : ''}${c.loop ? '' : '<i></i>'}</button>`; }).join('')}</div>
+		<span>${t('arrows')}</span><div class="row" data-row style="height:${Math.max(1, c.strokes.length) * 32 + 2}px">${c.strokes.map((s, i) => { const r = made[at].report.find((q) => q.stroke.id === s.id), w = whole(c, s) ? c.seconds : s.seconds, l = whole(c, s) ? 0 : s.start; return `<button class="bar" data-stroke="${s.id}" style="--c:${KINDS[s.kind].colour};left:${x(l)};width:${x(Math.min(w, c.seconds - l))};top:${2 + i * 32}px;bottom:auto;height:30px" ${pressed(chosen?.id === s.id)}>${i + 1} ${esc(part(s.bone))}${r?.hit ? `<u style="left:${(100 * (r.hit - s.start)) / w}%"></u>` : ''}${whole(c, s) ? '' : '<i></i>'}</button>`; }).join('')}</div>
 		<span>${t('fixes')}</span><div class="row" data-row>${c.fixes.map((f) => `<button class="dot" data-fix="${f.id}" style="left:${x(f.t)}" ${pressed(chosen?.id === f.id)} aria-label="${t('fix')}"></button>`).join('')}</div><div class="head-line"></div>`;
 	$('rows').style.setProperty('--label', matchMedia('(max-width: 900px)').matches ? '58px' : '74px');
 	side(); clock();
@@ -211,7 +213,7 @@ function side() {
 		const n = c.strokes.indexOf(one) + 1, r = made[at].report.find((q) => q.stroke.id === one.id);
 		el.innerHTML = `<h2>${t('arrow', { n, part: esc(part(one.bone)) })}</h2>${r && r.short > body.size * 0.05 ? `<p class="note">${t('short')}</p>` : ''}
 			${choice(t('kind'), 'kind', PENS.map((k) => [k, t(k)]))}${chainOf(body, one.bone, 'body').length > 1 ? choice(t('reach'), 'reach', [['alone', t('alone')], ...(chainOf(body, one.bone, 'limb').length > 1 ? [['limb', t(['arm', 'leg', 'held'].includes(body.bones[one.bone].role) ? 'limb' : 'joined')]] : []), ['body', t('body')]]) : ''}
-			${c.loop ? '' : slider('seconds', t('time'), one.seconds, 0.3, 4, t('fast'), t('slow'))}${slider('weight', t('weight'), one.weight, 0, 1, t('light'), t('heavy'))}
+			${whole(c, one) ? slider('rounds', t('rounds'), one.rounds, 1, Math.max(3, Math.round(c.seconds * 2)), t('seldom'), t('often'), 1) : slider('seconds', t('time'), one.seconds, 0.3, 4, t('fast'), t('slow'))}${slider('weight', t('weight'), one.weight, 0, 1, t('light'), t('heavy'))}
 			${c.loop ? '' : choice(t('back'), 'back', [[true, t('goesBack')], [false, t('stays')]])}
 			${twin(body, one.bone) >= 0 ? `<div class="chips"><button data-do="twin" ${pressed(one.twin)}>${t('twin')}</button></div>` : ''}
 			<div class="two push"><button data-do="done">${t('done')}</button><button class="risky" data-do="remove">${t('remove')}</button></div>`;
@@ -249,7 +251,7 @@ document.addEventListener('click', (e) => {
 	else if (d.pen) { pen = d.pen; if (pen === 'fix') playing = false; if (chosen?.type === 'stroke' && pen !== 'fix') chosen = null; draw(); }
 	else if (d.yaw) { wantYaw = +d.yaw; tilt = 7; }
 	else if (d.picture) picture(d.picture);
-	else if (d.set) change(() => { one[d.set] = d.value === 'true' ? true : d.value === 'false' ? false : d.value; if (d.set === 'kind' && !c.loop) one.seconds = KINDS[d.value].seconds; }, { replay: !c.loop });
+	else if (d.set) change(() => { one[d.set] = d.value === 'true' ? true : d.value === 'false' ? false : d.value; if (d.set === 'kind') one.seconds = KINDS[d.value].seconds; }, { replay: !c.loop });
 	else if (d.do === 'play') { playing = !playing; if (playing && time >= c.seconds - 0.01) time = 0; draw(); }
 	else if (d.do === 'half') { speed = speed < 1 ? 1 : 0.5; draw(); }
 	else if (d.do === 'undo' && past.length) { clips = JSON.parse(past.pop()); made = {}; if (!clip()) at = 'attack'; chosen = null; draw(); }
@@ -294,7 +296,7 @@ document.addEventListener('pointermove', (e) => {
 	if (!grab.moved && Math.abs(e.clientX - grab.x) < 4) return;
 	if (!grab.moved) keep(), (grab.moved = true);
 	if (grab.size) grab.one.seconds = clamp(grab.long + d, 0.3, c.seconds - grab.one.start);
-	else if (grab.type === 'stroke') { if (!c.loop) grab.one.start = clamp(grab.from + d, 0, Math.max(0, c.seconds - grab.one.seconds)); }
+	else if (grab.type === 'stroke') { if (!whole(c, grab.one)) grab.one.start = clamp(grab.from + d, 0, Math.max(0, c.seconds - grab.one.seconds)); }
 	else { grab.one.t = clamp(grab.from + d, 0, c.seconds); time = grab.one.t; }
 	delete made[at]; draw();
 });

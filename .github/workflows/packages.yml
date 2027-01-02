@@ -1,0 +1,84 @@
+# The files that a person downloads, for the other workflows: BlockWebAI-mac.zip and BlockWebAI-windows.zip.
+name: packages
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: The number the program gets, such as 1.2.3
+        required: true
+        type: string
+      only:
+        description: windows or mac, when not both are wanted
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  BLOCKWEBAI_VERSION: ${{ inputs.version }}
+
+jobs:
+  windows:
+    if: inputs.only != 'mac'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: sudo apt-get update -q && sudo apt-get install -yq mingw-w64
+      - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked --target x86_64-pc-windows-gnu
+      - run: |
+          mkdir out
+          cp target/x86_64-pc-windows-gnu/release/blockwebai.exe out/BlockWebAI.exe
+          cd out && zip -q BlockWebAI-windows.zip BlockWebAI.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlockWebAI-windows-${{ inputs.version }}
+          path: out/BlockWebAI-windows.zip
+          retention-days: 7
+
+  mac:
+    if: inputs.only != 'windows'
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: rustup toolchain install stable --profile minimal --target aarch64-apple-darwin,x86_64-apple-darwin && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: mac-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked --target aarch64-apple-darwin --target x86_64-apple-darwin
+        env:
+          MACOSX_DEPLOYMENT_TARGET: '11.0'
+      - run: node tools/mac.mjs out target/aarch64-apple-darwin/release/blockwebai target/x86_64-apple-darwin/release/blockwebai
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlockWebAI-mac-${{ inputs.version }}
+          path: out/BlockWebAI-mac.zip
+          retention-days: 7

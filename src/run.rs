@@ -49,6 +49,8 @@ pub async fn lead(app: Arc<App>) {
             if away > 7 { for session in app.all() { session.halt.notify_waiters() } }
             continue;
         }
+        // A new version is about to take over, and goes on with what waits.
+        if app.update.holds() { continue }
         let all = app.all();
         let state = |session: &Arc<Session>| session.job(|job| job.state.clone()).unwrap_or_default();
         if !all.iter().any(|session| ["waiting", "making", "fixing"].contains(&state(session).as_str())) { continue }

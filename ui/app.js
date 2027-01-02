@@ -8,6 +8,7 @@ import { line, me, post } from './net.js';
 import { describe, FILES, settings, start } from './sheets.js';
 import { news as terminalNews, replay } from './terminal.js';
 import { helped, strip } from './trouble.js';
+import * as update from './update.js';
 
 const app = document.getElementById('app');
 const RANK = { asking: 0, making: 1, fixing: 1, waiting: 2 };
@@ -17,7 +18,8 @@ class Workshop {
 		this.cards = new Map();
 		this.page = null;
 		this.lost = h('.lost', { role: 'status', hidden: true }, t('bar.lost'));
-		this.top = h('header.top', h('button.bare.brand', { onclick: () => this.home() }, 'BlockWebAI'), h('button.bare', { onclick: () => settings(this.state, () => this.quit()) }, t('settings.title')));
+		this.update = h('.row');
+		this.top = h('header.top', h('button.bare.brand', { onclick: () => this.home() }, 'BlockWebAI'), this.update, h('button.bare', { onclick: () => settings(this.state, () => this.quit()) }, t('settings.title')));
 		this.need = h('.needs');
 		this.header = h('header');
 		this.drop = h('.drop');
@@ -33,7 +35,8 @@ class Workshop {
 			news: (event, data) => this.#news(event, data),
 			up: () => quietly(this.#up()),
 			down: () => {
-				this.lost.hidden = false;
+				// An update is no trouble, and the top says that it goes on.
+				this.lost.hidden = this.state?.update?.step === 'opening';
 				// The program has let go of this window's Blockbenches, and gives new ones when it is back.
 				frames.none();
 			},
@@ -43,7 +46,9 @@ class Workshop {
 	async #up() {
 		this.lost.hidden = true;
 		this.state = await line.call('state');
+		if (update.changed(this.state)) return;
 		this.#route();
+		update.greet(this.state);
 		replay();
 		// The Blockbench of the expert view went with the old line.
 		if (this.page?.expert) quietly(ask('expert', this.page.id, true));
@@ -145,7 +150,8 @@ class Workshop {
 		// No window on this computer: whoever looks from a phone should know why nothing moves.
 		state.window = line.device.local || !state.jobs.some(({ live }) => live.windowless);
 		const wants = state.jobs.some((job) => ['making', 'waiting', 'fixing'].includes(job.state));
-		show(this.need, [state.trouble, state.settings.model, line.device.local, wants, state.window], () => strip(state, () => settings(state, () => this.quit())) ?? (wants && !state.window ? h('.need', h('p', h('strong', t('trouble.window')), t('trouble.windowAbout'))) : null));
+		show(this.need, [state.trouble, state.settings.model, line.device.local, wants, state.window, state.update?.problem && state.update], () => strip(state, () => settings(state, () => this.quit())) ?? (wants && !state.window ? h('.need', h('p', h('strong', t('trouble.window')), t('trouble.windowAbout'))) : update.failed(state)));
+		update.button(this.update, state);
 		helped(state);
 		const calls = state.jobs.filter((job) => job.state === 'asking' || job.compare).length + (state.trouble ? 1 : 0);
 		const job = this.page && state.jobs.find((job) => job.id === this.page.id);

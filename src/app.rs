@@ -1,5 +1,5 @@
 //! The whole program: every model, the windows that look at them, and everything they may ask for.
-use crate::{ai::{self, Size, Terminal}, claude::Trouble, devices::{Device, Devices}, film, keep, lang::{self, t}, session::{Session, writers}, store::{Change, Desk, Made, Note, STAGES, WAYS, rank}, studio, util::{Answer, now, save, say, short}, web};
+use crate::{ai::{self, Size, Terminal}, claude::Trouble, devices::{Device, Devices}, film, keep, lang::{self, t}, session::{Session, writers}, store::{Change, Desk, Made, Note, STAGES, WAYS, rank}, studio, update::{self, Update}, util::{Answer, now, save, say, short}, web};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}};
@@ -79,6 +79,9 @@ pub struct App {
     pub rooms: Mutex<HashMap<String, Arc<film::Room>>>,
     /// Films are made one after another.
     pub filming: tokio::sync::Mutex<()>,
+    pub update: Update,
+    /// Held by whoever waits for an AI's answer outside a model's own run.
+    answering: Arc<()>,
 }
 
 fn arg<T: DeserializeOwned>(args: &Value, n: usize) -> Answer<T> {
@@ -100,7 +103,7 @@ impl App {
         let writers = writers(&tools["tools"]);
         let app = Arc::new(App {
             devices: Devices::open(program.join("devices.json")), home, program, port, secret: crate::util::secret(), settings: Mutex::new(settings), clients: Mutex::default(),
-            desks: Mutex::default(), sessions: Mutex::default(), network: Mutex::default(), tools, writers, quit: Notify::new(), stirred: Notify::new(), trouble: Mutex::new(None), helper: Arc::default(), helping: Mutex::new(""), rooms: Mutex::default(), filming: Default::default(),
+            desks: Mutex::default(), sessions: Mutex::default(), network: Mutex::default(), tools, writers, quit: Notify::new(), stirred: Notify::new(), trouble: Mutex::new(None), helper: Arc::default(), helping: Mutex::new(""), rooms: Mutex::default(), filming: Default::default(), update: Update::default(), answering: Arc::default(),
         });
         crate::film::sweep(&app);
         for desk in Desk::all(&app.home) { let _ = app.take_in(desk); }
@@ -240,7 +243,8 @@ impl App {
         let trouble = self.trouble().map(|trouble| json!({ "kind": trouble.kind, "text": trouble.text, "until": trouble.until, "helping": *self.helping.lock().unwrap() }));
         json!({
             "blockbench": { "version": env!("BLOCKBENCH") },
-            "version": env!("CARGO_PKG_VERSION"),
+            "version": update::VERSION,
+            "update": self.update.state(),
             "language": lang::code(),
             "home": self.home.to_string_lossy(),
             "programs": ai::programs(self),
@@ -383,17 +387,25 @@ impl App {
     pub fn idle(&self) -> bool {
         // One lock at a time: a terminal that is just printing holds its own and wants the windows.
         let nobody = self.clients.lock().unwrap().is_empty();
-        nobody && self.network.lock().unwrap().is_empty() && !self.all().iter().any(|session| session.running.load(SeqCst) || session.film.lock().unwrap().is_some() || session.terminal.lock().unwrap().running())
+        nobody && self.network.lock().unwrap().is_empty() && !self.all().iter().any(|session| session.at_work())
+    }
+
+    /// Something goes on that an end of the program would tear apart.
+    pub fn busy(&self) -> bool {
+        Arc::strong_count(&self.answering) > 1 || self.helper.lock().unwrap().running() || self.filming.try_lock().is_err() || self.all().iter().any(|session| session.at_work())
     }
 
     // ---- everything a window may ask for
 
     pub async fn act(self: &Arc<Self>, device: &Device, act: &str, args: &Value) -> Answer {
-        const HERE: [&str; 14] = ["openFolder", "chooseFolder", "save", "network", "pairing", "devices", "allow", "forget", "quit", "signIn", "update", "oldIsFine", "expert", "startAi"];
+        const HERE: [&str; 17] = ["lookForUpdate", "getUpdate", "noUpdate", "openFolder", "chooseFolder", "save", "network", "pairing", "devices", "allow", "forget", "quit", "signIn", "update", "oldIsFine", "expert", "startAi"];
         if HERE.contains(&act) && !device.local { return Err(t("error.onlyHere")) }
         let id = args[0].as_str().unwrap_or("");
         match act {
             "state" => return Ok(self.state()),
+            "lookForUpdate" => return update::look(self).await.map(Into::into),
+            "getUpdate" => drop(tokio::spawn(update::get(self.clone()))),
+            "noUpdate" => update::stop(self),
             "describe" => {
                 let words = short_text(&args[0], 20_000);
                 if words.is_empty() { return Err(t("error.deskName")) }
@@ -515,8 +527,14 @@ impl App {
                 let (clips, gone): (Vec<Value>, Vec<String>) = (arg(args, 2)?, arg(args, 3)?);
                 return studio::animate(&*self.at(id)?, arg(args, 1)?, &clips, &gone).map(Into::into);
             }
-            "studioPose" => return studio::joints(&*self.at(id)?, &args[1]).await,
-            "studioFinish" => return studio::finish(&*self.at(id)?, &args[1]).await,
+            "studioPose" => {
+                let _asks = self.answering.clone();
+                return studio::joints(&*self.at(id)?, &args[1]).await;
+            }
+            "studioFinish" => {
+                let _asks = self.answering.clone();
+                return studio::finish(&*self.at(id)?, &args[1]).await;
+            }
             "settings" => {
                 self.configure(&args[0])?;
                 if args[0]["maker"].is_string() { self.set_trouble(None) }

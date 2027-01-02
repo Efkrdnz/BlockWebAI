@@ -989,6 +989,10 @@ impl Session {
         Ok(())
     }
 
+    /// The AI builds, or a film is made, or it runs in its own terminal.
+    pub fn at_work(&self) -> bool {
+        self.running.load(SeqCst) || self.film.lock().unwrap().is_some() || self.terminal.lock().unwrap().running()
+    }
     pub async fn close(&self) {
         self.halt.notify_waiters();
         self.film_halt.notify_waiters();

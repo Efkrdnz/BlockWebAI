@@ -1,6 +1,5 @@
 {
 	"name": "blockwebai",
-	"version": "0.2.0",
 	"private": true,
 	"type": "module",
 	"description": "Builds what the BlockWebAI program carries",

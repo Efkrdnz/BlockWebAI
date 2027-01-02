@@ -47,6 +47,10 @@ The build video is filmed by Chrome, Edge or Brave, unseen in the background. Wi
 
 The interface is in English. Turkish is in the settings.
 
+## Updates
+
+When a newer version is out, a yellow *Update* button appears next to *Settings*. One press downloads it, changes the program and opens it again. Your models and settings stay. While a model is being made it waits, and if the new version doesn't open, the old one comes back. Without the press nothing is installed.
+
 ## Connect a phone
 
 Settings > **Phone or tablet**: turn on network access and scan the QR code. While access is off, the program answers only this computer. While it is on, only devices on your home network that paired with the code get in. Windows may ask for firewall permission the first time. Allow private networks only.
@@ -65,5 +69,7 @@ cargo test && npm test
 ```
 
 `npm run build -- --ui` rebuilds only the interface, and `-- --frame` rebuilds everything except Blockbench itself. `sources.json` says which versions of Blockbench and Blockbench-MCP are used. To update one, change its commit there.
+
+To put a version out: **Actions > release > Run workflow**. GitHub tests it, builds the Mac and Windows files and publishes them with the next free number. Everybody else then gets the update button.
 
 How it is built and why: [docs/DESIGN.md](docs/DESIGN.md)

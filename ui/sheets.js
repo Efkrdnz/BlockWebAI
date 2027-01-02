@@ -7,8 +7,8 @@ import { line, post } from './net.js';
 
 const WISHES = ['thinner', 'thicker', 'detail', 'glowing'];
 const OPPOSITE = { thinner: 'thicker', thicker: 'thinner' };
-const PICTURES = /\.(png|jpe?g|webp|gif|svg)$/i, MODELS = /\.(glb|gltf|obj|fbx|stl|ply)$/i;
-export const FILES = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.glb,.gltf,.obj,.fbx,.stl,.ply';
+const PICTURES = /\.(png|jpe?g|webp|gif|svg)$/i, MODELS = /\.(glb|gltf|obj|fbx|stl|ply)$/i, FINISHED = /\.bbmodel$/i;
+export const FILES = '.bbmodel,image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.glb,.gltf,.obj,.fbx,.stl,.ply';
 export const pressed = (on) => ({ 'aria-pressed': String(!!on) });
 
 /** A phone calls its photos anything, and some of them cannot be read by a program. The browser can. */
@@ -37,12 +37,12 @@ function target(way, kind = '') {
 		// Armour of plain Minecraft is no model file.
 		for (const option of ways.options) option.disabled = now.kind === 'armor' && option.value.startsWith('java');
 		if (now.kind === 'armor') ways.value = now.way = now.way.replace('java', 'geckolib');
-		// The renderer that comes along draws items only.
-		const item = ['', 'item'].includes(now.kind);
-		for (const option of ways.options) if (option.value.startsWith('plain')) option.disabled = !item;
-		if (!item && now.way.startsWith('plain')) ways.value = now.way = now.way.endsWith('1.20.1') ? 'geckolib-1.20.1' : 'geckolib-1.21.1';
-		const [drawn] = now.way.split('-');
-		show(note, [drawn, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : drawn === 'plain' ? t(now.kind ? 'made.plainAbout' : 'made.plainItems') : drawn === 'java' ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
+		// The renderers that come along draw items, and creatures in 1.21.1.
+		const drawn = (way) => ['', 'item'].includes(now.kind) || (now.kind === 'creature' && way === 'plain-1.21.1');
+		for (const option of ways.options) if (option.value.startsWith('plain')) option.disabled = !drawn(option.value);
+		if (!drawn(now.way) && now.way.startsWith('plain')) ways.value = now.way = now.way.endsWith('1.20.1') ? 'geckolib-1.20.1' : 'geckolib-1.21.1';
+		const [by] = now.way.split('-');
+		show(note, [by, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : by === 'plain' ? t(now.kind ? 'made.plainAbout' : 'made.plainItems') : by === 'java' ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
 	};
 	const node = h('.target', h('span', t('made.title')), h('.row.tight', pick('kind', KINDS.map((kind) => [kind, t(`kind.${kind || 'auto'}`)]), t('made.kind')), ways), note);
 	draw();
@@ -61,8 +61,11 @@ export function becomes(job, state, act, done) {
 let starting;
 /** Pictures that were dropped, chosen or pasted. More can be added while the sheet is open. */
 export async function start(files, state, done) {
-	const picks = [];
-	for (const given of files) {
+	// A model that is finished already needs no order: it comes in as it is, to be animated and saved for the game.
+	const finished = files.filter((file) => FINISHED.test(file.name)), picks = [];
+	for (const file of finished) await post(`/api/new?${new URLSearchParams({ file: file.name })}`, file).catch((error) => toast(said(error.message), true));
+	if (finished.length) done();
+	for (const given of files.filter((file) => !finished.includes(file))) {
 		try {
 			const file = await readable(given);
 			const url = URL.createObjectURL(file);

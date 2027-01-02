@@ -23,6 +23,7 @@ mod run;
 mod script;
 mod session;
 mod store;
+mod studio;
 mod util;
 mod web;
 

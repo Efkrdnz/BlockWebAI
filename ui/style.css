@@ -1,6 +1,7 @@
 @import '@fontsource-variable/archivo/wdth.css';
 @import '@fontsource-variable/jetbrains-mono/index.css';
 @import '@xterm/xterm/css/xterm.css';
+@import './motion.css';
 
 /* A cutting mat with photos taped to it. */
 :root {

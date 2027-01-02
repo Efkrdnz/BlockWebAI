@@ -2,6 +2,7 @@ import { ask, h, onNarrow, quietly, show, sure, toast } from './dom.js';
 import { Card } from './card.js';
 import * as frames from './frames.js';
 import { JobPage } from './job.js';
+import { MotionPage } from './motion.js';
 import { choose, language, t } from './lang.js';
 import { line, me, post } from './net.js';
 import { describe, FILES, settings, start } from './sheets.js';
@@ -107,22 +108,24 @@ class Workshop {
 	// ---- which page
 
 	#route() {
-		const id = location.hash.slice(1);
-		this.#go(this.state.jobs.some((job) => job.id === id) ? id : null);
+		const [id, kind] = location.hash.slice(1).split('/');
+		this.#go(this.state.jobs.some((job) => job.id === id) ? id : null, kind);
 	}
 	home() {
 		if (location.hash) history.pushState(null, '', location.pathname);
 		this.#go(null);
 	}
-	open(id) {
-		if (location.hash !== `#${id}`) history.pushState(null, '', `#${id}`);
-		this.#go(id);
+	/** @param {'move' | undefined} kind the animation studio of a model, or its own page */
+	open(id, kind) {
+		const hash = `#${id}${kind ? `/${kind}` : ''}`;
+		if (location.hash !== hash) history.pushState(null, '', hash);
+		this.#go(id, kind);
 	}
-	#go(id) {
-		if ((this.page?.id ?? null) !== id) {
+	#go(id, kind) {
+		if ((this.page?.id ?? null) !== id || (id && this.page.kind !== kind)) {
 			if (!this.page) this.scrolled = scrollY;
 			this.page?.dispose();
-			this.page = id && new JobPage(id, { home: () => this.home(), open: (id) => this.open(id) });
+			this.page = id && new (kind === 'move' ? MotionPage : JobPage)(id, { home: () => this.home(), open: (id, kind) => this.open(id, kind) });
 			if (this.page) app.append(this.page.node);
 		}
 		this.list.hidden = !!this.page;

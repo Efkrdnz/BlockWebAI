@@ -8,9 +8,13 @@ use std::{collections::HashMap, fs, io::Cursor, path::{Path, PathBuf}};
 
 /// The games there is a renderer for. The files beside it are the same for all of them.
 const GAMES: [(&str, &str, &str); 3] = [("1.21.1", "neoforge", "NeoForge"), ("1.21.4", "neoforge", "NeoForge"), ("1.20.1", "forge", "Forge")];
+/// What differs between an item and a creature: the folder, the file with its form and movement, and the code that draws it.
+struct Sort { folder: &'static str, data: &'static str, code: &'static str, mob: bool }
+const ITEM: Sort = Sort { folder: "animated_weapons", data: "weapon.json", code: "AnimatedWeapons.java", mob: false };
+const MOB: Sort = Sort { folder: "animated_mobs", data: "mob.json", code: "AnimatedMobs.java", mob: true };
 /// The renderer knows the package it lies in.
-fn renderer(loader: &str, minecraft: &str, package: &str) -> String {
-    let text = kit::renderer(&format!("{loader}-{minecraft}"));
+fn renderer(sort: &Sort, loader: &str, minecraft: &str, package: &str) -> String {
+    let text = kit::renderer(&format!("{loader}-{minecraft}"), sort.code);
     format!("package {package};\n{}", text.split_once('\n').map_or("", |(_, rest)| rest))
 }
 
@@ -366,7 +370,7 @@ impl Sums {
 pub struct Weapon { pub data: Map<String, Value>, pub texture: Vec<u8>, pub notes: Vec<String> }
 
 /// What the renderer reads, from the .bbmodel. Both count the same way, so nothing has to be mirrored.
-pub fn convert(model: &Value) -> Answer<Weapon> {
+pub fn convert(model: &Value, mob: bool) -> Answer<Weapon> {
     let paint = Paint::read(model)?;
     let list = |value: &Value| value.as_array().cloned().unwrap_or_default();
     let by = |all: &Value| list(all).into_iter().filter_map(|one| Some((one["uuid"].as_str()?.to_string(), one))).collect::<HashMap<_, _>>();
@@ -414,6 +418,18 @@ pub fn convert(model: &Value) -> Answer<Weapon> {
     let plays = [("idle", idle), ("swing", hits(false)), ("swing_left", hits(true))];
     let mut animations = Map::new();
     for (what, at) in plays { if let Some(at) = at { animations.insert(what.into(), clip(&clips[at], what == "idle", old, &numbers)); } }
+    if mob {
+        let (played, all) = movements(&clips, old, &numbers);
+        if !played.contains(&true) { notes.push("It has no movement yet: it stands still.".into()) }
+        let silent: Vec<&str> = clips.iter().zip(&played).filter(|(_, played)| !**played).filter_map(|(clip, _)| clip["name"].as_str()).collect();
+        if !silent.is_empty() { notes.push(format!("Not played by itself: {}", silent.join(", "))) }
+        // The first one that is called so and hangs on the body: an ornament on it may have the word in its name too.
+        let head = written.iter().position(|bone| bone["name"].as_str().is_some_and(|name| name.to_lowercase().split(['_', ' ']).any(|word| word == "head"))).map_or(-1, |at| at as i64);
+        let most = |axis: usize| written.iter().flat_map(|bone| bone["quads"].as_array().into_iter().flatten().enumerate()).filter(|(at, _)| at % 26 < 12 && at % 26 % 3 == axis).filter_map(|(_, value)| value.as_f64()).fold(4.0, |most: f64, value| most.max(value.abs()));
+        let (wide, tall) = (most(0), most(1));
+        let Value::Object(data) = json!({ "format": 1, "translucent": misty, "texture": [image.width(), image.height()], "timeline": paint.timeline, "head": head, "shadow": num((wide / 16.0 * 0.7).min(2.0), 2), "size": [num((wide / 8.0 * 0.8).max(0.3), 1), num((tall / 16.0 * 0.95).max(0.3), 1)], "sprites": sprites, "bones": written, "animations": all }) else { unreachable!() };
+        return Ok(Weapon { data, texture: texture.into_inner(), notes });
+    }
     let silent: Vec<String> = clips.iter().enumerate().filter(|(n, _)| !plays.iter().any(|(_, at)| *at == Some(*n))).map(|(_, clip)| clip["name"].as_str().unwrap_or("").to_string()).collect();
     if !silent.is_empty() { notes.push(format!("Not played by itself: {}", silent.join(", "))) }
 
@@ -426,6 +442,25 @@ pub fn convert(model: &Value) -> Answer<Weapon> {
     let Value::Object(mut data) = json!({ "format": 1, "translucent": misty, "texture": [image.width(), image.height()], "timeline": paint.timeline, "display": display, "sprites": sprites, "bones": written, "animations": animations }) else { unreachable!() };
     if let Some(held) = kit::stance(model).and_then(|held| numbered(held, &numbers)) { data.insert("stance".into(), held); }
     Ok(Weapon { data, texture: texture.into_inner(), notes })
+}
+/// The clips of a creature by what it does when the game plays them. The studio names them so, and others mostly do as well.
+fn movements(clips: &[Value], old: bool, bones: &HashMap<String, i64>) -> (Vec<bool>, Value) {
+    let (mut played, mut all) = (vec![false; clips.len()], Map::new());
+    for (what, words, loops) in [("idle", &["idle", "stand"][..], true), ("walk", &["walk", "move", "run"], true), ("attack", &["attack", "strike", "slam", "bite"], false), ("hurt", &["hurt", "damage"], false), ("death", &["death", "die"], false)] {
+        let named = |clip: &Value, last: bool| { let name = clip["name"].as_str().unwrap_or("").to_lowercase(); let name = if last { name.rsplit('.').next().unwrap_or("") } else { &name }; words.iter().any(|word| name.contains(word)) && !["_start", "_stop", "_end"].iter().any(|end| name.ends_with(end)) };
+        let mut found: Vec<usize> = vec![];
+        for last in [true, false] { if found.is_empty() { found = (0..clips.len()).filter(|n| !played[*n] && (clips[*n]["loop"] == "loop") == loops && named(&clips[*n], last)).collect() } }
+        // Only blows take turns.
+        if what != "attack" { found.truncate(1) }
+        for n in &found { played[*n] = true }
+        if !found.is_empty() { all.insert(what.into(), found.iter().map(|n| {
+            let mut one = clip(&clips[*n], loops, old, bones);
+            if loops { one["loop"] = 1.into() }
+            for fact in ["hit", "stride"] { if let Some(value) = clips[*n]["blockwebai"][fact].as_f64().filter(|value| *value > 0.0) { one[fact] = num(value, 3) } }
+            one
+        }).collect()); }
+    }
+    (played, Value::Object(all))
 }
 /// The hold and the cuts name their bones; the game knows numbers. Nothing at all if one of the bones is gone.
 fn numbered(mut held: Value, numbers: &HashMap<String, i64>) -> Option<Value> {
@@ -520,50 +555,53 @@ fn seal(data: &Map<String, Value>, texture: &[u8], readme: &str) -> String {
     all.extend(readme.replace('\r', "").bytes());
     hash(all)
 }
-fn ours(folder: &Path, model: &str) -> bool {
-    let Ok(Value::Object(data)) = serde_json::from_str(&read(folder.join("weapon.json"))) else { return false };
+fn ours(sort: &Sort, folder: &Path, model: &str) -> bool {
+    let Ok(Value::Object(data)) = serde_json::from_str(&read(folder.join(sort.data))) else { return false };
     data.get("made").is_some_and(|made| made["model"] == model && made["seal"] == seal(&data, &fs::read(folder.join("texture.png")).unwrap_or_default(), &read(folder.join("readme.txt"))))
 }
 
 /// Writes the item into the mod that `root` is, or for somebody without one side by side into `folder`. `model` names
 /// whose item it is, `version` the game it was made for; a mod for another one of them gets its own. Answers as keep::export does.
-pub fn export(content: &str, model: &str, name: &str, version: &str, root: Option<&Path>, folder: &Path, overwrite: bool) -> Answer {
+pub fn export(content: &str, model: &str, name: &str, version: &str, mob: bool, root: Option<&Path>, folder: &Path, overwrite: bool) -> Answer {
+    let sort = if mob { MOB } else { ITEM };
     let about = root.map(mod_of).unwrap_or_default();
     let wanted = about.minecraft.as_deref().unwrap_or(version);
     let Some((minecraft, loader, game)) = GAMES.into_iter().find(|(known, loader, _)| *known == wanted && about.loader.is_none_or(|own| own == *loader)) else {
         return Err(with("plain.otherGame", "game", format!("{} {}", about.loader.unwrap_or("Minecraft"), about.minecraft.as_deref().unwrap_or("")).trim()))
     };
+    // There is one for creatures only where somebody has written it.
+    if kit::renderer(&format!("{loader}-{minecraft}"), sort.code).is_empty() { return Err(with("plain.otherGameMob", "game", format!("{game} {minecraft}"))) }
     let game = format!("{game} {minecraft}");
     if root.is_some() && about.minecraft.is_none() && !overwrite { return Ok(json!({ "exists": with("plain.unknownGame", "game", &game) })) }
     let id = about.id.unwrap_or_else(|| root.map_or("my_mod".into(), |root| crate::keep::name_of(&root.file_name().unwrap_or_default().to_string_lossy())));
-    let weapon = convert(&serde_json::from_str(content).map_err(|error| error.to_string())?)?;
+    let weapon = convert(&serde_json::from_str(content).map_err(|error| error.to_string())?, mob)?;
     let package = format!("{}.client", about.package.unwrap_or_else(|| format!("com.example.{}", id.replace('-', "_"))));
     let (sources, assets) = root.map_or((folder.to_path_buf(), folder.join("assets")), |root| (root.join("src/main/java").join(package.replace('.', "/")), root.join("src/main/resources/assets")));
     let (root, assets) = (root.unwrap_or(folder), assets.join(&id));
-    let place = assets.join("animated_weapons").join(name);
-    let readme = readme(&id, name, &package, &game);
+    let place = assets.join(sort.folder).join(name);
+    let readme = if mob { mob_readme(&id, name, &package, &game, &weapon.data) } else { readme(&id, name, &package, &game) };
     let mut data = weapon.data;
     data.insert("made".into(), json!({ "by": "BlockWebAI", "model": model, "seal": seal(&data, &weapon.texture, &readme) }));
 
-    let mut files = vec![(place.join("weapon.json"), Value::Object(data).to_string().into_bytes(), "form and movement"), (place.join("texture.png"), weapon.texture, "texture and glow"), (place.join("readme.txt"), readme.into_bytes(), "the lines of code for the item")];
+    let mut files = vec![(place.join(sort.data), Value::Object(data).to_string().into_bytes(), "form and movement"), (place.join("texture.png"), weapon.texture, "texture and glow"), (place.join("readme.txt"), readme.into_bytes(), if mob { "the lines of code for the creature" } else { "the lines of code for the item" })];
     let mut there = vec![];
-    if !ours(&place, model) { there.extend(files.iter().filter(|(path, data, _)| path.exists() && fs::read(path).ok().as_ref() != Some(data)).map(|(path, ..)| path.clone())) }
+    if !ours(&sort, &place, model) { there.extend(files.iter().filter(|(path, data, _)| path.exists() && fs::read(path).ok().as_ref() != Some(data)).map(|(path, ..)| path.clone())) }
     // One renderer draws all items of the mod. One that is there may be newer or changed by hand, and it is left alone.
-    let known = java(&root.join("src/main/java")).into_iter().chain([sources.join("AnimatedWeapons.java")]).filter(|path| path.ends_with("AnimatedWeapons.java") && path.is_file()).collect::<Vec<_>>();
+    let known = java(&root.join("src/main/java")).into_iter().chain([sources.join(sort.code)]).filter(|path| path.ends_with(sort.code) && path.is_file()).collect::<Vec<_>>();
     let mut notes = weapon.notes;
-    if let Some(known) = known.iter().find(|path| read(path.to_path_buf()).contains("\"animated_weapons\"")) {
+    if let Some(known) = known.iter().find(|path| read(path.to_path_buf()).contains(&format!("\"{}\"", sort.folder))) {
         notes.push(format!("The renderer was there already and stays as it is: {}", short(root, known)));
     } else {
-        let path = sources.join("AnimatedWeapons.java");
+        let path = sources.join(sort.code);
         if path.exists() { there.push(path.clone()) }
-        files.push((path, renderer(loader, minecraft, &package).into_bytes(), "draws the item, once for the whole mod"));
+        files.push((path, renderer(&sort, loader, minecraft, &package).into_bytes(), if mob { "draws the creature, once for the whole mod" } else { "draws the item, once for the whole mod" }));
     }
     if !there.is_empty() && !overwrite { return Ok(json!({ "exists": format!("These files were changed by hand or come from elsewhere: {}", there.iter().map(|path| short(root, path)).collect::<Vec<_>>().join(", ")) })) }
     // The game looks for these and says in its log when they are missing. They are not drawn, so somebody's own stay.
     let nothing = json!({ "model": { "type": "minecraft:model", "model": format!("{id}:item/{name}") } });
     let crumbs = json!({ "textures": { "particle": "minecraft:block/iron_block" } });
     for (path, data, what) in [(minecraft == "1.21.4").then(|| (assets.join(format!("items/{name}.json")), nothing, "the item, for the game's list")), Some((assets.join(format!("models/item/{name}.json")), crumbs, "the crumbs when it breaks"))].into_iter().flatten() {
-        if !path.exists() { files.push((path, format!("{data:#}\n").into_bytes(), what)) }
+        if !mob && !path.exists() { files.push((path, format!("{data:#}\n").into_bytes(), what)) }
     }
     let mut said = format!("Written for {game}, without any other mod.\n{}/", root.display());
     for (path, data, what) in files {
@@ -577,6 +615,44 @@ pub fn export(content: &str, model: &str, name: &str, version: &str, root: Optio
 }
 fn short(root: &Path, path: &Path) -> String {
     path.strip_prefix(root).unwrap_or(path).to_string_lossy().replace('\\', "/")
+}
+fn mob_readme(id: &str, name: &str, package: &str, game: &str, data: &Map<String, Value>) -> String {
+    let constant = name.to_uppercase().replace(['-', '.'], "_");
+    let class: String = name.split(['_', '-', '.']).map(|word| { let mut letters = word.chars(); letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect::<String>() }).collect();
+    let ticks = data["animations"]["death"][0]["length"].as_f64().map_or(20, |seconds| (seconds * 20.0).ceil() as u32 + 10);
+    format!(r#"{name}: a creature for {game}, no other mod needed
+
+1. Files
+   assets/{id}/animated_mobs/{name}/   mob.json and texture.png
+   AnimatedMobs.java                   draws it. One file, once for the whole mod.
+   If you copy them by hand: the assets folder goes into src/main/resources, and the folder {id} has to have the id of
+   your mod. The Java file goes anywhere into your code; its first line names the package it lies in (now {package}).
+
+2. Register the creature, with the same name as the folder:
+
+   public static final DeferredRegister<EntityType<?>> ENTITIES = DeferredRegister.create(Registries.ENTITY_TYPE, "{id}");
+   public static final DeferredHolder<EntityType<?>, EntityType<{class}>> {constant} =
+       ENTITIES.register("{name}", () -> EntityType.Builder.of({class}::new, MobCategory.MONSTER).sized({}F, {}F).build("{name}"));
+
+   and in the constructor of your mod:   ENTITIES.register(modBus);
+
+   {class} is your own class, for example one that extends Monster. Its attributes are registered in EntityAttributeCreationEvent
+   as for any other creature. No renderer has to be registered: AnimatedMobs finds the creature by its name.
+
+3. When it plays what
+   idle    while it stands          walk   as fast as it really moves, so the feet do not slide
+   attack  when swing(InteractionHand.MAIN_HAND) is called, which MeleeAttackGoal does by itself. If your class does not
+           extend Monster, call updateSwingTime() in its aiStep().
+   hurt    when it is wounded       death  when it dies
+   The game takes a dead creature away after 20 ticks. To let it fall and lie there, put this into your class:
+
+   @Override protected void tickDeath() {{
+       if (++deathTime >= {ticks} && !level().isClientSide() && !isRemoved()) {{ level().broadcastEntityEvent(this, (byte) 60); remove(RemovalReason.KILLED); }}
+   }}
+
+Good to know
+   You see nothing? Look for "AnimatedMobs" in logs/latest.log. It lists what it has found, or what is missing.
+"#, data["size"][0], data["size"][1])
 }
 fn readme(id: &str, name: &str, package: &str, game: &str) -> String {
     let constant = name.to_uppercase().replace(['-', '.'], "_");
@@ -673,7 +749,7 @@ mod tests {
     }
     #[test]
     fn every_corner_and_its_paint() {
-        let weapon = convert(&model()).unwrap();
+        let weapon = convert(&model(), false).unwrap();
         let data = &weapon.data;
         assert_eq!(data["bones"].as_array().unwrap().iter().map(|bone| (bone["name"].as_str().unwrap(), bone["parent"].as_i64().unwrap())).collect::<Vec<_>>(), [("grip", -1), ("blade", 0)]);
         assert_eq!([&data["bones"][0]["pivot"], &data["bones"][0]["rotation"]], [&json!([0, 4, 0]), &json!([0, 0, 90])]);
@@ -715,7 +791,7 @@ mod tests {
     }
     #[test]
     fn it_moves_as_in_blockbench() {
-        let weapon = convert(&model()).unwrap();
+        let weapon = convert(&model(), false).unwrap();
         let idle = &weapon.data["animations"]["idle"];
         assert_eq!((&idle["length"], idle["tracks"].as_array().unwrap().len()), (&json!(2), 3));
         assert!(weapon.data["animations"]["swing"].is_object() && weapon.notes == ["Not played by itself: inspect"]);
@@ -729,7 +805,7 @@ mod tests {
         // Files from before format 5 count some axes the other way.
         let mut old = model();
         old["meta"]["format_version"] = "4.10".into();
-        assert_eq!(plays(&convert(&old).unwrap().data["animations"]["idle"]["tracks"][0], 0.5)[0], -10.0);
+        assert_eq!(plays(&convert(&old, false).unwrap().data["animations"]["idle"]["tracks"][0], 0.5)[0], -10.0);
     }
     #[test]
     fn frames_in_any_order_and_blended() {
@@ -750,7 +826,7 @@ mod tests {
         write("src/main/java/org/forge/steel/Steel.java", "package org.forge.steel;\n\n@Mod(Steel.ID)\npublic class Steel {}\n");
         assert_eq!(mod_of(&root), Mod { id: Some("old_steel".into()), loader: Some("neoforge"), minecraft: Some("1.21.4".into()), package: Some("org.forge.steel".into()) });
         let content = model().to_string();
-        let go = |model: &str, overwrite| export(&content, model, "test_blade", "1.21.1", Some(&root), &root, overwrite).unwrap();
+        let go = |model: &str, overwrite| export(&content, model, "test_blade", "1.21.1", false, Some(&root), &root, overwrite).unwrap();
         let done = go("one", false);
         let assets = "src/main/resources/assets/old_steel";
         assert_eq!(crate::keep::listed(&done), [&format!("{assets}/animated_weapons/test_blade/weapon.json"), &format!("{assets}/animated_weapons/test_blade/texture.png"), &format!("{assets}/animated_weapons/test_blade/readme.txt"), "src/main/java/org/forge/steel/client/AnimatedWeapons.java", &format!("{assets}/items/test_blade.json"), &format!("{assets}/models/item/test_blade.json")]);
@@ -769,11 +845,11 @@ mod tests {
         assert_eq!(read(root.join(assets).join("animated_weapons/test_blade/texture.png")), "by hand");
         assert!(go("one", true)["exists"].is_null() && go("one", false)["exists"].is_null());
         write("gradle.properties", "mod_id=old_steel\nminecraft_version=1.20.4\n");
-        assert!(export(&content, "one", "test_blade", "1.21.1", Some(&root), &root, true).unwrap_err().contains("1.20.4"));
+        assert!(export(&content, "one", "test_blade", "1.21.1", false, Some(&root), &root, true).unwrap_err().contains("1.20.4"));
         // Without a mod the files lie side by side.
         let loose = root.join("loose");
         fs::create_dir_all(&loose).unwrap();
-        let said = export(&content, "one", "test_blade", "1.21.1", None, &loose, true).unwrap();
+        let said = export(&content, "one", "test_blade", "1.21.1", false, None, &loose, true).unwrap();
         assert!(said["said"].as_str().unwrap().contains("NeoForge 1.21.1") && !loose.join("assets/my_mod/items").exists());
         assert!(loose.join("AnimatedWeapons.java").is_file() && loose.join("assets/my_mod/animated_weapons/test_blade/weapon.json").is_file());
         fs::remove_dir_all(root).unwrap();
@@ -782,13 +858,13 @@ mod tests {
     fn what_cannot_be_written_is_said() {
         let mut bare = model();
         bare["textures"] = json!([]);
-        assert!(convert(&bare).is_err());
+        assert!(convert(&bare, false).is_err());
         let mut mesh = model();
         mesh["elements"][1]["type"] = "mesh".into();
         mesh["elements"][1]["name"] = "sail".into();
-        assert!(convert(&mesh).err().unwrap().contains("sail"));
+        assert!(convert(&mesh, false).err().unwrap().contains("sail"));
         for (minecraft, loader, _) in GAMES {
-            let text = renderer(loader, minecraft, "a.b");
+            let text = renderer(&ITEM, loader, minecraft, "a.b");
             assert!(text.starts_with("package a.b;\n") && text.matches("\npackage ").count() == 0 && text.contains(&format!("{minecraft}. This one file")) && text.contains("\"animated_weapons\""));
         }
     }

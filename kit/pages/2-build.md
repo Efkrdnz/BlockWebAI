@@ -8,7 +8,7 @@ Order: big body, blade or head, guard, grip and pommel, then `look NAME --clay`.
 | | |
 |---|---|
 | `blade(name, edge, back, bevel, flat, ridge=.42, thick=2.2, rim='S', spine=None, double=False)` | real cut blade. edge, back: points from root to the SAME tip point, smoothed. bevel, flat: paint below and above the ridge. Broken teeth: `nicks=poly(..)\|poly(..)` |
-| `carve(name, outline, levels, paint, rim='G', crease='G')` | thick body with facets: skulls, axe heads, guards. Outline without holes (holes: `plate`, or build round them). levels `[(0,.5),(1.5,2.2),('s.5',3)]` = (inwards, half depth); `'s.5'` shrinks to the middle |
+| `carve(name, outline, levels, paint, rim='G', crease='G')` | thick body with facets: skulls, axe heads, guards. Outline without holes (holes: `plate`, or build round them). levels `[(0,.5),(1.5,2.2),('s.5',3)]` = (inwards, half depth); `'s.5'` = the outline shrunk to half its size |
 | `plate(name, shape, thick, paint, rim='G', rw=.5)` | flat piece with a solid clean border |
 | `loft(name, points3d, r, paint, sides=6, rings=8, ridge=None)` | horns, roots, tentacles, curved hafts. r = RADIUS (a `stroke` has its full width): number, list or `lambda s:` |
 | `turned(name, [(u,r),...], paint, sides=8, flat=1)` | grips, pommels, collars on the axis |
@@ -41,7 +41,7 @@ def body(base):
     return f
 blade('blade', edge, back, body(4.8), body(2.8), rim='S', live=True)
 ```
-Give every falloff some `noise` as here, or its border is a hard ring. Words for it: `ink(ramp, level)`, `put(o, mask, over)`, `hole(o, mask)`, `tint(o, '#hex', 0..1)`, `noise(x,y,seed)` -1..1, `near(q, line)` -> distance, way, side; `engrave`, `vein`, `rust(o,q,r,amount)`, `stars(o,q,r)`, `stamp(o,q,at,rows,key)` (small pixel picture), `both(a,b,where)`. In q: `u v w light s a e rim t lx ly x y`. On blades `q.e` 0 edge .. 1 back, `q.s` 0 root .. 1 tip; on `loft`, `turned` `q.s` way 0..1, `q.a` round it 0..1 (0 = up). `near` measures in u and v only.
+Give every falloff some `noise` as here, or its border is a hard ring. Words for it: `ink(ramp, level)`, `put(o, mask, over)`, `hole(o, mask)`, `tint(o, '#hex', 0..1)`, `noise(x,y,seed)` -1..1, `near(q, line)` -> distance, way, side; `engrave`, `vein`, `rust(o,q,r,amount)`, `stars(o,q,r)`, `stamp(o,q,at,rows,key)` (small pixel picture), `both(a,b,where)` (two whole paints, not inside one). In q: `u v w light s a e rim t lx ly x y`. On blades `q.e` 0 edge .. 1 back, `q.s` 0 root .. 1 tip; on `loft`, `turned` `q.s` way 0..1, `q.a` round it 0..1 (0 = up). `near` measures in u and v only.
 
 What to draw, in this order: 1. a large change along the body (root dark and worn, tip bright); 2. one drawn thing that tells the idea; 3. light from the glowing part on what is near it; 4. few traces of use where use happens: nicks at the edge, worn gold on corners, dirt in the joints.
 Leave quiet areas: about half of the blade has nothing but ground. Detail everywhere is noise.

@@ -52,18 +52,24 @@ class Tools {
 const PARTS = [{ name: 'Blade', bones: ['blade'] }, { name: 'Grip', bones: ['grip'] }];
 /** A weapon is made from a file, see src/kit.rs. */
 async function fromFile(tools, stage, task) {
+	// Where Blockbench and the kit are real, so is the weapon: see tests/blade.
+	const real = mood().real && ((name) => readFileSync(join(__dirname, 'blade', name), 'utf8'));
 	if (stage === 'shape') {
 		if (task.includes('# 1. Idea')) {
 			await tools.call('desk_kit', { run: 'new X --kind sword' });
-			await tools.call('desk_file', { file: 'sketch.py', text: 'IDEAS = 3', run: 'sketch X' });
-			await tools.call('desk_file', { file: 'sketch.py', text: 'IDEAS = 1', run: 'sketch X' });
+			await tools.call('desk_file', { file: 'sketch.py', text: real ? real('sketch.py').replace("{'b': ", "{'a': [(BODY, '#8fc4e8', 'Blade')], 'c': [(BODY | GUARD, '#8fc4e8', 'Blade')], 'b': ") : 'IDEAS = 3', run: 'sketch X' });
+			await tools.call('desk_file', { file: 'sketch.py', text: real ? real('sketch.py') : 'IDEAS = 1', run: 'sketch X' });
 			await tools.call('desk_kit', { run: 'take b' });
 		}
 		await tools.call('desk_plan', { name: 'Test blade', parts: PARTS.map(({ name }) => ({ name })) });
 		await tools.call('desk_progress', { part: 'Blade' });
 	}
-	const there = await tools.call('desk_file', { file: 'weapon.py' });
-	await tools.call('desk_file', { file: 'weapon.py', label: `${stage} ${Date.now() % 1000}`, ...(there.bad || stage === 'shape' ? { text: `# ${Date.now()}\nshape` } : { change: [{ old: '\nshape', new: `\nshape\n# ${stage} ${Date.now()}` }] }), run: 'look X --clay' });
+	if (real) {
+		const now = String(Date.now() % 1e6), steel = `'#1f2733', '#36${now.slice(-2)}4f'`;
+		await tools.call('desk_file', { file: 'weapon.py', label: `${stage} ${now}`, text: real('weapon.py').replace("'#1f2733', '#36424f'", steel), run: 'look X --clay' });
+	}
+	const there = real ? null : await tools.call('desk_file', { file: 'weapon.py' });
+	if (there) await tools.call('desk_file', { file: 'weapon.py', label: `${stage} ${Date.now() % 1000}`, ...(there.bad || stage === 'shape' ? { text: `# ${Date.now()}\nshape` } : { change: [{ old: '\nshape', new: `\nshape\n# ${stage} ${Date.now()}` }] }), run: 'look X --clay' });
 	await wait(mood().slow ?? 0);
 	const handIn = () => tools.call('desk_submit', { stage, summary: `The ${stage} is there.`, parts: PARTS });
 	if (!(await handIn()).text.includes('is handed in')) await handIn();

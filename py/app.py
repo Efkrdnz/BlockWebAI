@@ -3,7 +3,7 @@ differently stands here: ideas in colour, and a model the way the desk keeps it.
 import argparse, contextlib, importlib, io, json, os, re, sys, traceback
 import numpy as np
 KIT = '/kit'
-NOT_HERE = {'doctor': '', 'film': 'The desk shows the movement to the user.', 'zip': 'The desk saves the model for the game.', 'mod': 'The desk saves the model for the game.', 'attacks': 'Not yet in this program.', 'build': 'The desk builds by itself when you hand in the animation.'}
+NOT_HERE = {'doctor': '', 'film': 'The desk shows the movement to the user.', 'zip': 'The desk saves the model for the game.', 'mod': 'The desk saves the model for the game.', 'build': 'The desk builds by itself when you hand in the animation.'}
 GROUND, INK = (236, 234, 228), (18, 18, 20)
 
 
@@ -34,14 +34,15 @@ def go(name, files, line='', model=False, finish=False):
             words = line.split()
             if words: answer.update(command(name, home, words, line) or {})
             if model or finish: answer['model'] = bbmodel(name, out, finish)
+            if finish: answer['stance'] = cuts(wk_of(), name, home)
         except SystemExit as e: ok = not e.code
         except Exception:
             ok = False
             last = traceback.format_exc().strip().split('\n')
             print('\n'.join(last[-3:])[:900])
     os.makedirs(out, exist_ok=True)
-    answer['files'] = {f: text for f in ('sketch.py', 'weapon.py') if os.path.exists(f'{home}/{f}') and (text := open(f'{home}/{f}', encoding='utf-8').read()) != files.get(f)}
-    answer['pictures'] = [open(f'{out}/{f}', 'rb').read() for f in sorted(os.listdir(out)) if f.endswith('.png')]
+    answer['files'] = {f: text for f in ('sketch.py', 'weapon.py', 'attacks.py') if os.path.exists(f'{home}/{f}') and (text := open(f'{home}/{f}', encoding='utf-8').read()) != files.get(f)}
+    answer['pictures'] = [open(f'{out}/{f}', 'rb').read() for f in sorted(os.listdir(out), key=lambda f: (f == 'attacks.png', f)) if f.endswith('.png')]
     answer['said'], answer['ok'] = clean(said.getvalue()), ok
     return answer
 
@@ -60,7 +61,7 @@ def command(name, home, words, line):
     if do == 'new': os.path.isdir(home + '/out') and os.rmdir(home + '/out'); os.path.exists(home) and not os.listdir(home) and os.rmdir(home)
     if do == 'sketch': return sketch(wk, name, home)
     if do == 'take': return take(wk, name, home, line.split(None, 2)[2].strip(' "\'') if len(words) > 2 else '')
-    if do == 'hand' and stale(name, home): wk.build(argparse.Namespace(name=name))
+    if do in ('hand', 'attacks') and stale(name, home): wk.build(argparse.Namespace(name=name))
     sys.argv = ['wk.py'] + words
     wk.main()
     if do == 'new': print('sketch.py is ready for your ideas. weapon.py begins like this; its colours, shapes and motion are yours:\n' + open(f'{home}/weapon.py', encoding='utf-8').read())
@@ -83,6 +84,30 @@ def bbmodel(name, out, finish):
     for t in m['textures']: t['render_mode'] = 'default'
     if finish: m['display'] = json.load(open(f'{out}/game/{name}/weapon.json', encoding='utf-8'))['display']
     return json.dumps(m, separators=(',', ':'))
+
+
+def wk_of():
+    import wk
+    return wk
+
+
+def cuts(wk, name, home):
+    """how it is held and the cuts of the left click, with names in place of numbers: the desk numbers the bones anew. A weapon is
+    finished without them as well."""
+    try:
+        wk.attacks(argparse.Namespace(name=name))
+        d = json.load(open(f'{home}/out/game/{name}/weapon.json', encoding='utf-8'))
+    except (Exception, SystemExit) as e:
+        print(f'The cuts of the left click could not be made, attacks.py: {type(e).__name__}: {e}'[:400])
+        return None
+    names, s = [b['name'] for b in d['bones']], d['stance']
+    call = lambda b: names[b] if b >= 0 else b
+    s['blade'], s['sheath'] = call(s['blade']), call(s['sheath'])
+    for kind in ('eyes', 'body'):
+        for c in s[kind].values():
+            c['still'] = [call(b) for b in c['still']]
+            for t in c['tracks'] + c['frames']: t['bone'] = call(t['bone'])
+    return json.dumps(s, separators=(',', ':'))
 
 
 def wk_bones():

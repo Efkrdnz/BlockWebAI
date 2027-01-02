@@ -974,6 +974,7 @@ impl Session {
         let mut given = self.given.lock().unwrap();
         names.iter().filter(|name| given.insert(name.to_string()) || again).map(|name| format!("\n\n{}", if name.starts_with("pages/") { crate::kit::page(name) } else { craft::page(name) })).collect()
     }
+    pub fn kit_page_once(&self, name: &str) -> String { if self.given.lock().unwrap().insert(name.to_string()) { format!("\n\n{}", crate::kit::page(name)) } else { String::new() } }
     /// A new conversation has read nothing yet.
     pub fn unread_pages(&self) { self.given.lock().unwrap().clear() }
     /// Claude Code reads the one, Codex the other, with what is different about its hands and eyes. Only in this folder: the user's own settings and skills stay as they are.

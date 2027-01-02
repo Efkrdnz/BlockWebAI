@@ -110,7 +110,7 @@ def gif(fr, p, ms):
 def attacks(a):
     d = folder(a.name); gv, it = item(a.name); p = d / 'attacks.py'; sys.path.insert(0, str(HERE / 'attacks')); import chain
     if not p.exists(): p.write_text(chain.starter(a.name, it.data), encoding='utf-8'); print(f'weapons/{a.name}/attacks.py written with the usual cuts for its kind. Change it with pages/5-attacks.md')
-    chain.run(d, a.name, a.slow)
+    g = d / 'out' / 'game' / a.name; C, notes = chain.made(g, a.name, d); ims, _ = chain.sheet(g, C); save(ims, a.name, 'attacks.png'); print('\n'.join(f'- {n}' for n in notes) or 'the cuts are fine: blade in the picture, edge ahead, nothing in the ground')
 def steps(ver, n): return (HERE / 'game' / VERS[ver] / 'STEPS.txt').read_text(encoding='utf-8').replace('NAME', n)
 def zip_(a):
     import zipfile; ver = a.version or '1.21.1'; gv, it = item(a.name); g = folder(a.name) / 'out' / 'game' / a.name; p = folder(a.name) / 'out' / f'{a.name}-{VERS[ver]}.zip'

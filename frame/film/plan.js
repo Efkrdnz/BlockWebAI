@@ -26,7 +26,7 @@ const natural = new Intl.Collator('en', { numeric: true }).compare;
 /** How the length is shared out. */
 export function budget(length, { clips, ending }) {
 	const end = ending ? Math.min(15, Math.max(6, length * 0.16)) : 0, left = length - end;
-	const move = clips ? Math.min(12, left * 0.15) : 0, paint = (left - move) * 0.37;
+	const move = clips ? Math.min(18, left * 0.24) : 0, paint = (left - move) * 0.37;
 	return { shape: left - move - paint, paint, move, end };
 }
 /** How many steps with work in them can be followed in that time. */
@@ -202,9 +202,13 @@ function lay(model, order, options, trim) {
 		mode = 'animate';
 		const clips = [loop, action].filter((clip, i, all) => clip && all.indexOf(clip) === i), each = time.move / clips.length;
 		for (const clip of clips) {
-			const keys = Math.min(2.4, each * 0.42), n = Math.round(keys * FPS), points = reach(clip);
+			// As it is animated by hand: a few poses of the whole model, a quick look at them, then what lies between.
+			const keys = Math.min(5.2, each * 0.56), points = reach(clip), glance = Math.min(0.7, keys * 0.2);
+			const pass = (part, seconds) => push('keys', { clip: clip.name, part }, Array.from({ length: Math.round(seconds * FPS) }, (_, k, n = Math.round(seconds * FPS)) => ({ k, n, hold: 1 })));
 			look(clip.loop === 'loop' ? front : [0, 6], points);
-			push('keys', { clip: clip.name }, Array.from({ length: n }, (_, k) => ({ k, n, hold: 1 })));
+			pass('poses', (keys - glance) * 0.5);
+			play(clip, 0, glance, { speed: clip.length / glance });
+			pass('between', (keys - glance) * 0.5);
 			let left = each - keys;
 			if (clip.loop === 'loop') {
 				play(clip, 0, left * 0.45);

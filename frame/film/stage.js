@@ -16,6 +16,8 @@ const turn = new MessageChannel();
 const tidyName = (name) => String(name).replace(/\.\w+$/, '');
 const TOOLS = { add: 'resize_tool', resize: 'resize_tool', copy: 'move_tool', move: 'move_tool', rotate: 'rotate_tool', done: 'move_tool' };
 const GROUND = '#343b47';
+/** How many times a movement is posed before the rest is filled in, besides the first. */
+const POSES = 4;
 /** One of the eight marker colours for all pieces of a kind. */
 const kindColour = (name) => [...name.replace(/\d/g, '')].reduce((sum, letter) => (sum * 31 + letter.charCodeAt(0)) >>> 0, 0) % 8;
 
@@ -490,15 +492,22 @@ export class Stage {
 		this.bars();
 		this.low();
 	}
-	on_keys({ clip: name }, { k, n }) {
-		if (!k) {
+	on_keys({ clip: name, part }, { k, n }) {
+		if (!k && part === 'between') (this.clip = null, this.left.made.select(), (this.left.todo = this.left.fine), (this.left.at = 0));
+		else if (!k) {
 			this.enter();
 			const clip = this.model.clips.find((one) => one.name === name).data;
 			const made = new Blockbench.Animation({ ...clip, animators: undefined, snapping: Math.max(clip.snapping ?? 24, 60), path: '' }, clip.uuid).add(false);
-			this.left = { clip, made, at: 0, todo: [] };
+			this.left = { clip, made, at: 0, todo: [], fine: [] };
 			made.select();
 			this.wide(clip.length);
-			for (const [id, animator] of Object.entries(clip.animators ?? {})) for (const key of [...(animator.keyframes ?? [])].sort((a, b) => a.time - b.time)) this.left.todo.push([id, key, animator]);
+			for (const [id, animator] of Object.entries(clip.animators ?? {})) for (const keys of Map.groupBy([...(animator.keyframes ?? [])].sort((a, b) => a.time - b.time), (key) => key.channel).values()) {
+				const pose = new Map();
+				for (let i = 0; i <= POSES; i++) { const time = (clip.length * i) / POSES, key = keys.reduce((best, one) => (Math.abs(one.time - time) < Math.abs(best.time - time) ? one : best)); if (!pose.has(key)) pose.set(key, i); }
+				for (const key of keys) this.left[pose.has(key) ? 'todo' : 'fine'].push([id, key, pose.get(key)]);
+			}
+			// One pose after the other, each through all bones.
+			this.left.todo.sort((a, b) => a[2] - b[2]);
 		}
 		const { made, todo } = this.left, until = Math.round((todo.length * (k + 1)) / n);
 		let last;
@@ -518,7 +527,7 @@ export class Stage {
 			else if (!group.selected) (group.select(), this.show(group));
 			Timeline.setTime(time);
 		}
-		if (k === n - 1) made.snapping = this.left.clip.snapping ?? 24;
+		if (k === n - 1 && part === 'between') made.snapping = this.left.clip.snapping ?? 24;
 		Animator.preview();
 		Timeline.update?.();
 	}

@@ -41,7 +41,7 @@ The kit's Python runs in the page (Pyodide, with NumPy), so nobody installs anyt
 
 ## The build video
 
-One press on a finished model gives a timelapse of how it is built, filmed from Blockbench's own window. It is a replay: the finished model is taken apart in thought and built once more. Nothing shows a hand or claims there was one.
+One press on a finished model gives a timelapse of how it is built, filmed from Blockbench's own window. It is a replay: the finished model is taken apart in thought and built once more. Nothing shows a hand or claims there was one. Movement is built too: a few poses of the whole model, a quick look at them, then the keyframes in between, then it plays.
 
 1. **The order** comes from the AI, in a conversation of its own (`src/film.md`): rough blocks first, then part by part, now and then a part that is set right afterwards, where the view stands, what is painted when. It reads every part by name and place and sees the model from three sides.
 2. **The check** (`frame/film/order.js`) carries the order out in thought: every part built and painted once, no rough block left, nothing hanging in the air for long, nothing built where nobody sees it, not more steps than one can follow. What is wrong goes back to the AI. Then it sees twenty moments of its film and may improve it once. If there is no answer, the parts themselves give a simpler order.

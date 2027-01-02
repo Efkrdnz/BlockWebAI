@@ -76,6 +76,8 @@ test('a plan is as long as it was wished, and its view jumps while work is sped 
 		let run = 0;
 		for (const { cam, hold } of step.st) { run = cam ? run + 1 : 0; assert.ok(run <= 5 && hold >= 1, `${step.op}: ${run} views in a row`); }
 	}
+	const moves = film.filter((step) => step.mode === 'animate' && step.op !== 'look').map((step) => step.part ?? step.op);
+	assert.deepEqual(moves.slice(0, 4), ['poses', 'play', 'between', 'play'], 'a movement is posed, looked at, filled in and played');
 	const short = plan(model, order, options(model, { ending: false }));
 	assert.ok(short.total < total && !short.film.some((step) => step.op === 'final'));
 	assert.deepEqual(plan(model, order, options(model)).film.map((step) => step.end), film.map((step) => step.end), 'the same film each time, or two could not share the work');

@@ -7,8 +7,8 @@ import { line, post } from './net.js';
 
 const WISHES = ['thinner', 'thicker', 'detail', 'glowing'];
 const OPPOSITE = { thinner: 'thicker', thicker: 'thinner' };
-const PICTURES = /\.(png|jpe?g|webp|gif|svg)$/i, MODELS = /\.(glb|gltf|obj|fbx|stl|ply)$/i;
-export const FILES = 'image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.glb,.gltf,.obj,.fbx,.stl,.ply';
+const PICTURES = /\.(png|jpe?g|webp|gif|svg)$/i, MODELS = /\.(glb|gltf|obj|fbx|stl|ply)$/i, FINISHED = /\.bbmodel$/i;
+export const FILES = '.bbmodel,image/png,image/jpeg,image/webp,image/gif,image/svg+xml,.glb,.gltf,.obj,.fbx,.stl,.ply';
 export const pressed = (on) => ({ 'aria-pressed': String(!!on) });
 
 /** A phone calls its photos anything, and some of them cannot be read by a program. The browser can. */
@@ -61,8 +61,11 @@ export function becomes(job, state, act, done) {
 let starting;
 /** Pictures that were dropped, chosen or pasted. More can be added while the sheet is open. */
 export async function start(files, state, done) {
-	const picks = [];
-	for (const given of files) {
+	// A model that is finished already needs no order: it comes in as it is, to be animated and saved for the game.
+	const finished = files.filter((file) => FINISHED.test(file.name)), picks = [];
+	for (const file of finished) await post(`/api/new?${new URLSearchParams({ file: file.name })}`, file).catch((error) => toast(said(error.message), true));
+	if (finished.length) done();
+	for (const given of files.filter((file) => !finished.includes(file))) {
 		try {
 			const file = await readable(given);
 			const url = URL.createObjectURL(file);

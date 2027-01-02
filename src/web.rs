@@ -1,7 +1,7 @@
 //! The doors. Everything that comes in passes `guard` first: the right name in the address (so that no foreign site can
 //! point its own name here), the right origin (so that no foreign page can talk to us), and a cookie or a key.
 use crate::lang::t;
-use crate::{app::{App, Client, Open}, devices::Device, door, frame, mcp, util::{Answer, same, say}};
+use crate::{app::{App, Client, Open}, devices::Device, door, frame, mcp, studio, util::{Answer, same, say}};
 use axum::{Json, Router, body::Bytes, extract::{ConnectInfo, DefaultBodyLimit, FromRequestParts, Path, Query, Request, State, WebSocketUpgrade, ws::{Message, WebSocket}}, http::{HeaderMap, HeaderValue, Method, StatusCode, header, request::Parts}, middleware::{self, Next}, response::{IntoResponse, Response}, routing::{get, post}};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
@@ -178,6 +178,9 @@ async fn begin(State(door): State<Door>, _: Known, Query(New { file, wish, quick
     let name: String = name.trim().chars().take(40).collect();
     let mut letters = name.chars();
     let name: String = letters.next().into_iter().flat_map(char::to_uppercase).chain(letters).collect();
+    if file.to_lowercase().ends_with(".bbmodel") {
+        return match studio::bring_in(&door.app, if name.is_empty() { "Model" } else { &name }, &body) { Ok(id) => Json(json!({ "id": id })).into_response(), Err(problem) => (StatusCode::BAD_REQUEST, problem).into_response() };
+    }
     match door.app.begin(if name.is_empty() { "Model" } else { &name }, Some((&file, &body)), "", &wish, Some(quick), (&kind, &way)) {
         Ok(id) => Json(json!({ "id": id })).into_response(),
         Err(problem) => (StatusCode::BAD_REQUEST, problem).into_response(),

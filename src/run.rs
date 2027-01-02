@@ -425,7 +425,7 @@ Answer with nothing but this JSON:
     }
 }
 /// One question with a picture to somebody who has seen nothing of it before.
-async fn glance(session: &Session, png: &[u8], question: impl FnOnce(&str) -> String) -> Option<Value> {
+pub async fn glance(session: &Session, png: &[u8], question: impl FnOnce(&str) -> String) -> Option<Value> {
     let (brief, name) = session.desk(|desk| (desk.data.brief.clone(), desk.data.name.clone())).ok()?;
     let mut talk = Talk::start(&session.app, None, "").ok()?;
     talk.say(vec![picture(png), words(question(if brief.trim().is_empty() { &name } else { &brief }))]).await;

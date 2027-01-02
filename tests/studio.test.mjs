@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { Vector3 } from 'three';
-import { chainOf, makeBody, place, restPose, twin } from '../frame/studio/body.js';
-import { compose } from '../frame/studio/compose.js';
-import { joints, poseFrom, sight } from '../frame/studio/likeness.js';
-import { clean, turning } from '../frame/studio/stroke.js';
+import { chainOf, makeBody, place, restPose, twin } from '../ui/studio/body.js';
+import { compose } from '../ui/studio/compose.js';
+import { joints, poseFrom, sight } from '../ui/studio/likeness.js';
+import { clean, turning } from '../ui/studio/stroke.js';
 
 const bone = (name, parent, origin, from, to, rest = [0, 0, 0]) => ({ name, parent, origin, rest, box: from && [from, to] });
 /** A plain creature on two legs with a cloak and a club. */

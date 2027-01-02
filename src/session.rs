@@ -357,6 +357,9 @@ impl Session {
     pub fn version(&self, n: u32) -> Answer<String> {
         self.history.lock().unwrap().get(n).map(|(_, content)| content)
     }
+    pub fn add_version(&self, entry: Entry, content: &str) -> Answer<u32> {
+        self.history.lock().unwrap().add(entry, content, None).map(|entry| entry.n)
+    }
     /// Which pieces stood in the saved states on the way to this version, oldest first: the order in which it really came about.
     pub fn past(&self, n: u32) -> Vec<Vec<String>> {
         let files: Vec<u32> = self.history.lock().unwrap().entries.iter().map(|entry| entry.n).filter(|one| *one <= n).collect();

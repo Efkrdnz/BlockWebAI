@@ -20,6 +20,9 @@ const press = (name, act, more = '') => h(`button${more}`, { onclick: () => {
 	quietly(Promise.resolve(act()));
 } }, t(name));
 
+/** What has joints that move. Weapons made with the kit have their movements from there, blocks and armour move with the world or their wearer. */
+const moves = (job, model) => !job.made.still && !['block', 'armor'].includes(job.made.kind) && (model?.bones.length ?? 0) > 1;
+
 export class JobPage {
 	/** @param {string} id @param {{ home(): void, open(id: string): void, state(): any }} app */
 	constructor(id, app) {
@@ -298,6 +301,7 @@ export class JobPage {
 				h('p.lead', h('strong', t(old ? 'finished.old' : 'finished.title')), h('span.dim-text', old ? t('finished.oldAbout', { title: said(version.title) }) : [job.about, ' ', version ? t('finished.cubes', { n: version.cubes }) : ''])),
 				this.#problem(job),
 				!version ? null : kept ? this.#kept(kept, version) : press('save.open', () => save(job, state, version, () => this.#aside()), '.main'),
+				version && moves(job, this.views[0]?.model) ? h('.field', press('move.open', () => this.app.open(job.id, 'move')), h('p.dim-text.small', t('move.openAbout'))) : null,
 				version ? this.film : null,
 				version ? h('.right', h('h3', t('job.notRight')), this.#fixList(t(narrow() ? 'job.tapPart' : 'job.clickPart')), this.#names()) : null,
 				h('.right', press('job.again', async () => {

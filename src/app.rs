@@ -1,5 +1,5 @@
 //! The whole program: every model, the windows that look at them, and everything they may ask for.
-use crate::{ai::{self, Size, Terminal}, claude::Trouble, devices::{Device, Devices}, film, keep, lang::{self, t}, session::{Session, writers}, store::{Change, Desk, Made, Note, STAGES, WAYS, rank}, util::{Answer, now, save, say, short}, web};
+use crate::{ai::{self, Size, Terminal}, claude::Trouble, devices::{Device, Devices}, film, keep, lang::{self, t}, session::{Session, writers}, store::{Change, Desk, Made, Note, STAGES, WAYS, rank}, studio, util::{Answer, now, save, say, short}, web};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::Ordering::SeqCst}};
@@ -304,6 +304,17 @@ impl App {
         if WAYS.contains(&way) { self.change_settings(|settings| settings.made = way.into()) }
         made
     }
+    /// What a model from elsewhere becomes, in the way that is usual here.
+    pub fn made_of(&self, kind: &str) -> Made {
+        self.made((kind, ""))
+    }
+    /// A desk whose model is there already.
+    pub fn take_finished(self: &Arc<Self>, desk: Desk) -> Answer<String> {
+        let id = format!("{}.A", desk.data.id);
+        self.take_in(desk)?;
+        self.refresh();
+        Ok(id)
+    }
     /// The same picture once more, for a different answer to it or for something else in the game.
     fn again(self: &Arc<Self>, session: &Session, other: &Value) -> Answer<String> {
         let (data, refs, job) = session.desk(|desk| (desk.data.clone(), desk.refs(), desk.work(&session.slot).job.clone()))?;
@@ -490,6 +501,14 @@ impl App {
                 session.version(n)?;
                 session.set(|work| (work.job.shown, work.job.compare) = (Some(n), None));
             }
+            "studio" => return Ok(studio::notes(&*self.at(id)?)),
+            "studioNotes" => studio::note(&*self.at(id)?, &args[1])?,
+            "studioSave" => {
+                let (clips, gone): (Vec<Value>, Vec<String>) = (arg(args, 2)?, arg(args, 3)?);
+                return studio::animate(&*self.at(id)?, arg(args, 1)?, &clips, &gone).map(Into::into);
+            }
+            "studioPose" => return studio::joints(&*self.at(id)?, &args[1]).await,
+            "studioFinish" => return studio::finish(&*self.at(id)?, &args[1]).await,
             "settings" => {
                 self.configure(&args[0])?;
                 if args[0]["maker"].is_string() { self.set_trouble(None) }

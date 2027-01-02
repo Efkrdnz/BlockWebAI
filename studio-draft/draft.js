@@ -1,11 +1,11 @@
 // The clickable draft. Everything that moves here is worked out by frame/studio, the same code the app will use.
 import * as THREE from 'three';
-import { anglesFor, chainOf, copyPose, place, restPose, twin } from '../frame/studio/body.js';
-import { compose, guess, poseAt } from '../frame/studio/compose.js';
-import { joints, poseFrom, sight } from '../frame/studio/likeness.js';
-import { reachFor } from '../frame/studio/reach.js';
-import { KINDS, clean, mirrored } from '../frame/studio/stroke.js';
-import { clipOf, figure, load } from './view.js';
+import { anglesFor, chainOf, copyPose, place, restPose, twin } from '../ui/studio/body.js';
+import { compose, guess, poseAt } from '../ui/studio/compose.js';
+import { joints, poseFrom, sight } from '../ui/studio/likeness.js';
+import { reachFor } from '../ui/studio/reach.js';
+import { KINDS, clean, mirrored } from '../ui/studio/stroke.js';
+import { clipOf, figure, load } from '../ui/studio/view.js';
 import { PARTS, WORDS } from './words.js';
 
 const $ = (id) => document.getElementById(id), V = (a) => new THREE.Vector3(...a), clamp = (x, a, b) => Math.min(b, Math.max(a, x));

@@ -3,7 +3,7 @@
 import { Quaternion, Vector3 } from 'three';
 import { anglesFor, chainOf, copyPose, place, restPose } from './body.js';
 import { reachFor } from './reach.js';
-import { glide, length, on, pace } from './stroke.js';
+import { closed, glide, length, on, pace } from './stroke.js';
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 
@@ -29,17 +29,19 @@ const depth = (body, i) => { let n = 0; for (; i >= 0; i = body.bones[i].parent)
 /** Poses on the timeline, with smooth ways between. What lies further out arrives a little later. */
 function base(body, { length: seconds, loop, poses = [], under }, frames, fps) {
 	// A movement that is there already lies underneath, and what is drawn comes on top.
-	if (under) return Array.from({ length: frames }, (_, j) => copyPose(poseAt(under, j / fps)));
+	if (under) return Array.from({ length: frames }, (_, j) => copyPose(poseAt(under, (j / fps) * (under.seconds / seconds))));
 	const all = Array.from({ length: frames }, () => restPose(body));
 	if (!poses.length) return all;
 	const keys = [...poses].sort((a, b) => a.t - b.t);
 	if (loop && keys.length > 1) { if (keys[0].t > 0.01) keys.unshift({ t: keys.at(-1).t - seconds, pose: keys.at(-1).pose }); keys.push({ t: keys.find((k) => k.t >= 0).t + seconds, pose: keys.find((k) => k.t >= 0).pose }); }
 	else if (!loop) { if (keys[0].t > 0.05) keys.unshift({ t: 0, pose: restPose(body) }); if (!keys.at(-1).stay && keys.at(-1).t < seconds - 0.05) keys.push({ t: seconds, pose: restPose(body) }); }
 	const times = keys.map((k) => k.t);
+	// What falls gets faster and faster until it lands.
+	const fall = (t) => { const n = keys.findIndex((k, i) => i && t < k.t && t >= keys[i - 1].t); if (n < 0 || !keys[n].fall) return t; const a = keys[n - 1].t, h = keys[n].t - a; return a + h * ((t - a) / h) ** 1.5; };
 	for (const part of ['rot', 'pos']) for (let c = 0; c < body.count * 3; c++) {
 		const values = keys.map((k) => k.pose[part][c]);
 		if (values.every((v) => Math.abs(v) < 1e-6)) continue;
-		const f = times.length > 1 ? through(times, values) : () => values[0], late = loop ? 0 : 0.018 * (depth(body, Math.floor(c / 3)) - 2);
+		const smooth = times.length > 1 ? through(times, values) : () => values[0], f = body.bones[Math.floor(c / 3)].role === 'trunk' ? (t) => smooth(fall(t)) : smooth, late = loop ? 0 : 0.018 * (depth(body, Math.floor(c / 3)) - 2);
 		for (let j = 0; j < frames; j++) all[j][part][c] = f(Math.max(times[0], j / fps - Math.max(0, late)));
 	}
 	return all;
@@ -99,12 +101,19 @@ export function compose(body, clip, { fps = 60 } = {}) {
 	const frames = Math.round(seconds * fps) + 1, all = base(body, clip, frames, fps), before = all.map(copyPose);
 	const shape = (t) => (loop ? ((t % seconds) + seconds) % seconds : t), report = [], drawn = new Set();
 
+	// What the rest of the body does goes in first. A line that was drawn is worked out on top of it and stays as it is.
+	for (const touch of [clip.touch, clip.help]) if (touch) lay(body, all, touch, { fps, loop, seconds });
 	for (const stroke of [...strokes].sort((a, b) => a.start - b.start)) {
 		const feel = { ...guess(body, stroke), ...stroke.feel }, list = body.bones;
 		const beat = pace(stroke.kind, stroke.way, { seconds: stroke.seconds, back: stroke.back ?? !loop, weight: feel.weight, drawn: stroke.pen, rounds: stroke.rounds ?? 1 });
 		const first = Math.round(stroke.start * fps), count = Math.round(stroke.seconds * fps);
 		const chain = chainOf(body, stroke.bone, stroke.reach), limb = chain.filter((i) => list[i].role !== 'trunk' || i === stroke.bone), trunk = chain.filter((i) => !limb.includes(i));
 		chain.forEach((i) => drawn.add(i));
+		if (stroke.kind === 'swing' && loop && list[stroke.bone].end && list[stroke.bone].role === 'leg' && closed(stroke.way)) {
+			step(body, all, stroke, { first, count, before });
+			report.push({ stroke, off: 0, short: 0, real: stroke.way, of: length(stroke.way), hit: null, chain });
+			continue;
+		}
 		const grip = new Vector3(...stroke.grip), index = (j) => (loop ? (((first + j) % (frames - 1)) + frames - 1) % (frames - 1) : first + j);
 		const inside = (j) => index(j) >= 0 && index(j) < frames;
 		const origin = all[clamp(first, 0, frames - 1)], start = place(body, origin), shift = grip.clone().applyMatrix4(start[stroke.bone].m).sub(stroke.way[0]);
@@ -155,12 +164,97 @@ export function compose(body, clip, { fps = 60 } = {}) {
 		if (stroke.back === false && !loop) for (let j = first + count + 1; j < frames; j++) for (const i of chain) all[j].rot.set(all[first + count].rot.slice(i * 3, i * 3 + 3), i * 3);
 		report.push({ stroke, off, short: curve.short, real: curve.real, of: length(stroke.way), hit: beat.hit === null ? null : stroke.start + beat.hit, chain });
 	}
+	if (clip.fall) lift(body, all, { fps, loop });
 	for (const fix of fixes) amend(body, all, fix, { fps, loop, seconds });
 	gaze(body, all, before, drawn);
-	stand(body, all, before, drawn);
+	if (!clip.fall) stand(body, all, before, drawn);
 	if (!clip.under || strokes.length || fixes.length) hang(body, all, { fps, loop, soft: clip.under ? 0 : clip.soft });
 	if (loop) all[frames - 1] = copyPose(all[0]);
 	return { fps, frames: all, seconds, loop, report, shape };
+}
+
+/** A body that goes down does not go through the floor. */
+function lift(body, all) {
+	const hips = hipsOf(body), corners = cornersOf(body, (b) => !['loose', 'held'].includes(b.role)), p = new Vector3();
+	let frames;
+	const deep = all.map((pose) => { frames = place(body, pose, frames); return Math.min(...corners.map(({ i, at }) => p.copy(at).applyMatrix4(frames[i].m).y)); }), floor = Math.min(0, deep[0]);
+	const need = deep.map((y) => Math.max(0, floor - y)), most = need.map((_, j) => Math.max(...need.slice(Math.max(0, j - 3), j + 4)));
+	all.forEach((pose, j) => { let sum = 0, w = 0; for (let k = -3; k <= 3; k++) { const v = most[clamp(j + k, 0, most.length - 1)], g = Math.exp(-k * k / 5); sum += v * g; w += g; } pose.pos[hips * 3 + 1] += sum / w; });
+}
+/** All corners of the boxes around bones, as points of their bone. */
+export const cornersOf = (body, test) => body.bones.filter((b) => b.box && test(b)).flatMap((b) => [0, 1, 2, 3, 4, 5, 6, 7].map((c) => ({ i: b.i, at: new Vector3(...[0, 1, 2].map((d) => b.box[(c >> d) & 1][d] - b.origin[d])) })));
+
+/** Turns of single bones and shifts of the hips, as smooth curves through a few moments. `touch`: { bones: [{ bone, keys: [[t, x, y, z]] }], hips: [[t, x, y, z]] } */
+function lay(body, all, { bones = [], hips = [] }, { fps, loop, seconds }) {
+	const curves = (given) => {
+		const keys = given.map(([t, ...v]) => [clamp(t, 0, seconds), ...v.map(Number)]).filter((k) => k.every(Number.isFinite)).sort((a, b) => a[0] - b[0]);
+		if (!keys.length) return null;
+		if (loop) {
+			const inside = keys.filter((k, n) => k[0] < seconds - 1e-3 && !(n && k[0] - keys[n - 1][0] < 1e-3));
+			const round = [-1, 0, 1].flatMap((lap) => inside.map(([t, ...v]) => [t + lap * seconds, ...v]));
+			return [1, 2, 3].map((d) => wave(round.map((k) => k[0]), round.map((k) => k[d])));
+		}
+		if (keys[0][0] > 0.02) keys.unshift([0, 0, 0, 0]);
+		if (keys.at(-1)[0] < seconds - 0.02) keys.push([seconds, 0, 0, 0]);
+		return [1, 2, 3].map((d) => through(keys.map((k) => k[0]), keys.map((k) => k[d])));
+	};
+	const write = (given, i, part) => { const f = curves(given); if (f && i >= 0) all.forEach((pose, j) => f.forEach((one, d) => (pose[part][i * 3 + d] += one(j / fps)))); };
+	for (const { bone, keys } of bones) write(keys, typeof bone === 'number' ? bone : body.find(bone), 'rot');
+	write(hips, hipsOf(body), 'pos');
+}
+/** Through values that go up and down for ever, with their own slope at each: nothing stops at a turning point for longer than it has to. */
+function wave(times, values) {
+	const m = values.map((v, i) => (i && i < values.length - 1 ? (values[i + 1] - values[i - 1]) / (times[i + 1] - times[i - 1]) : 0));
+	return (t) => {
+		let i = 0;
+		while (i < times.length - 2 && times[i + 1] < t) i++;
+		const h = times[i + 1] - times[i] || 1, x = (t - times[i]) / h, y = x * x, z = y * x;
+		return (2 * z - 3 * y + 1) * values[i] + (z - 2 * y + x) * h * m[i] + (3 * y - 2 * z) * values[i + 1] + (z - y) * h * m[i + 1];
+	};
+}
+/** The bone that carries the body: the topmost one of the trunk that something hangs on besides the next. */
+export const hipsOf = (body) => (body.bones.find((b) => b.role === 'trunk' && b.children.some((c) => body.bones[c].role === 'leg')) ?? body.bones.find((b) => b.role === 'trunk' && b.parent >= 0) ?? body.bones.find((b) => b.role === 'trunk') ?? { i: 0 }).i;
+
+/**
+ * A ring drawn at a foot is a step. Its lower side is the ground: there the foot goes back with the same speed all the time, because the world under it
+ * does, and keeps its sole flat. The rest of the ring is the way through the air, where the heel comes up first and the toes come down last.
+ */
+function step(body, all, stroke, { first, count, before }) {
+	const { bone } = stroke, chain = chainOf(body, bone, 'limb'), joints = chain.slice(1), zero = new Vector3(), rounds = stroke.rounds ?? 1;
+	const still = place(body, before[0]), home = still[bone].p.clone(), way = stroke.way.map((p) => p.clone().sub(stroke.way[0]));
+	const low = Math.min(...way.map((p) => p.y)), high = Math.max(...way.map((p) => p.y)), tall = Math.max(high - low, 0.01);
+	// The ends of the lower side: where the foot comes down and where it leaves. It walks forward, to north.
+	const down = way.filter((p) => p.y < low + tall * 0.35), front = down.reduce((a, b) => (b.z < a.z ? b : a)), rear = down.reduce((a, b) => (b.z > a.z ? b : a));
+	const on = clamp(stroke.ground ?? 0.58, 0.4, 0.8), lift = Math.min(tall, body.size * 0.35);
+	const long = rear.z - front.z, aside = (front.x + rear.x) / 2;
+	const at = (x) => {
+		x -= Math.floor(x);
+		if (x < on) return { z: front.z + long * (x / on), y: 0, tip: -8 * glide((0.16 - x) / 0.16) + 22 * glide((x - on + 0.2) / 0.2) };
+		const a = (x - on) / (1 - on), e = a * a * (3 - 2 * a);
+		// It leaves and arrives with the speed of the ground, so that nothing jerks where the two meet.
+		const pull = (long / on) * (1 - on), slow = a * (1 - a) * (1 - a) * pull - a * a * (1 - a) * pull;
+		return { z: rear.z - long * e + slow, y: lift * Math.sin(Math.PI * a) ** 1.3 * (1.15 - 0.3 * a), tip: 22 * (1 - glide(a / 0.55)) - 8 * glide((a - 0.5) / 0.5) };
+	};
+	// The foot rolls: over the heel when it comes down, over the toes when it leaves. The corner it rolls over is what moves with the ground.
+	const box = cornersOf(body, (b) => b.i === bone), bottom = [...box].sort((a, b) => a.at.clone().applyQuaternion(still[bone].q).y - b.at.clone().applyQuaternion(still[bone].q).y).slice(0, 4).map((c) => c.at.clone().applyQuaternion(still[bone].q)).sort((a, b) => a.z - b.z);
+	const hip = joints.at(-1), leg = joints.reduce((sum, i, c) => sum + still[i].p.distanceTo(still[c ? joints[c - 1] : bone].p), 0);
+	const like = restPose(body);
+	let frames, kept = null;
+	const size = all.length - 1;
+	for (let lap = 0; lap < 2; lap++) for (let j = 0; j < size; j++) {
+		const pose = all[(first + j) % size], { z, y, tip } = at((j / count) * rounds), to = new Vector3(home.x + aside, home.y + y, home.z + z), turn = new Quaternion().setFromAxisAngle(new Vector3(1, 0, 0), (-tip * Math.PI) / 180);
+		if (bottom.length) { const over = tip > 0 ? bottom[0] : bottom.at(-1); to.add(over).sub(over.clone().applyQuaternion(turn)); }
+		// A leg never gets quite straight: the knee would snap.
+		frames = place(body, pose, frames);
+		const far = to.clone().sub(frames[hip].p), d = far.length(), a = leg * 0.93, most = leg * 0.985;
+		if (d > a) to.copy(frames[hip].p).addScaledVector(far, (a + (most - a) * (1 - Math.exp(-(d - a) / (most - a)))) / d);
+		joints.forEach((i, c) => { if (kept) pose.rot.set(kept[c], i * 3); for (let d = 0; d < 3; d++) like.rot[i * 3 + d] = before[0].rot[i * 3 + d] * 0.25 + pose.rot[i * 3 + d] * 0.75; });
+		reachFor(body, pose, joints, [{ bone, grip: zero, to }], like, { steps: kept ? 8 : 25, ease: 0.012 });
+		kept = joints.map((i) => pose.rot.slice(i * 3, i * 3 + 3));
+		frames = place(body, pose, frames);
+		const sole = turn.multiply(still[bone].q);
+		pose.rot.set(anglesFor(body, bone, sole, frames[body.bones[bone].parent].q, pose.rot.slice(bone * 3, bone * 3 + 3)), bone * 3);
+	}
 }
 
 /** A correction drawn on a stopped moment: full there, gone a little before and after. No other bone is touched. */
@@ -240,7 +334,7 @@ function hang(body, all, { fps, loop, soft = 1 }) {
 			if (!s.x) s.x = want.clone(), (s.goal = want.clone());
 			for (let f = 1; f <= fine; f++) {
 				from.lerpVectors(s.goal, want, f / fine).sub(s.x);
-				s.v.addScaledVector(from, s.w * s.w * dt).multiplyScalar(Math.exp(-2 * 0.42 * s.w * dt));
+				s.v.addScaledVector(from.clampLength(0, body.size * 0.22), s.w * s.w * dt).multiplyScalar(Math.exp(-2 * 0.42 * s.w * dt));
 				s.x.addScaledVector(s.v, dt);
 			}
 			s.goal.copy(want);

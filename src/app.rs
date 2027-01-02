@@ -102,10 +102,18 @@ impl App {
             devices: Devices::open(program.join("devices.json")), home, program, port, secret: crate::util::secret(), settings: Mutex::new(settings), clients: Mutex::default(),
             desks: Mutex::default(), sessions: Mutex::default(), network: Mutex::default(), tools, writers, quit: Notify::new(), stirred: Notify::new(), trouble: Mutex::new(None), helper: Arc::default(), helping: Mutex::new(""), rooms: Mutex::default(), filming: Default::default(),
         });
-        // What a browser left behind when the program was ended in the middle of a film.
-        let _ = fs::remove_dir_all(app.program.join("film"));
+        crate::film::sweep(&app);
         for desk in Desk::all(&app.home) { let _ = app.take_in(desk); }
         Ok(app)
+    }
+    /// What went wrong, for whoever looks for the reason later: on Windows and in the Dock nobody sees what a program prints.
+    pub fn note(&self, text: &str) {
+        eprintln!("[note] {text}");
+        let path = self.program.join("log.txt");
+        let old = fs::read_to_string(&path).unwrap_or_default();
+        let start = old.len().saturating_sub(60_000);
+        let start = (start..=old.len()).find(|at| old.is_char_boundary(*at)).unwrap_or(old.len());
+        let _ = fs::write(&path, format!("{}{} {text}\n", &old[start..], crate::util::now() / 1000));
     }
     fn take_in(self: &Arc<Self>, desk: Desk) -> Answer<()> {
         let mut opened = vec![];

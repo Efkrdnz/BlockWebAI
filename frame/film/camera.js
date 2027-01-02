@@ -107,6 +107,10 @@ const does = {
 			await call('Emulation.setDeviceMetricsOverride', { width: Math.round(width / scale), height: Math.round(height / scale), deviceScaleFactor: scale, mobile: false });
 		}
 	},
+	/** The whole browser goes, also one that the program has lost sight of. */
+	async quit() {
+		await call('Browser.close', {}, null);
+	},
 	async codec() {
 		return { codec: (await develop())?.codec ?? null };
 	},

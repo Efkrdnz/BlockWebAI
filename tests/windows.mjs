@@ -79,6 +79,10 @@ if (BROWSERS.edge) {
 	await film('edge');
 	await close();
 }
+// Drawn in the open window, for a computer whose browser does not work out of sight.
+await open();
+await film('in the open window', { own: true }, 20);
+await close();
 if (existsSync(log)) { cpSync(log, join(out, 'log.txt')); console.log(readFileSync(log, 'utf8').slice(-12000)); }
 writeFileSync(join(out, 'result.txt'), `${lines.join('\n')}\n`);
 process.exit(lines.some((line) => line.startsWith('NO')) ? 1 : 0);

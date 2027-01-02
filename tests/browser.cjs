@@ -9,8 +9,10 @@ const mood = existsSync(join(place, 'mood.json')) ? JSON.parse(readFileSync(join
 const page = new URL(args.at(-1)), key = page.searchParams.get('film'), folder = args.find((one) => one.startsWith('--user-data-dir=')).split('=')[1];
 const note = (entry) => appendFileSync(join(place, 'filmed.jsonl'), `${JSON.stringify(entry)}\n`);
 note({ args: args.filter((one) => one.startsWith('--headless') || one.startsWith('--remote')), page: page.pathname, folder });
+if (mood.dead) return void (console.error('no right to write here'), (process.exitCode = 3));
 writeFileSync(join(folder, 'DevToolsActivePort'), '4711\n/devtools/browser/stand-in');
 
+if (mood.broken) return void fetch(`http://127.0.0.1:${page.port}/film/${key}/said`, { method: 'POST', headers: { origin: `http://127.0.0.1:${page.port}` }, body: '!the plugins did not come' });
 const line = new WebSocket(`ws://127.0.0.1:${page.port}/film/${key}/line`, { headers: { origin: `http://127.0.0.1:${page.port}` } });
 const PIXEL = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==', wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 let checks = 0;

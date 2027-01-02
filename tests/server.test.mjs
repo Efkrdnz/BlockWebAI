@@ -484,6 +484,18 @@ test('a second film uses the same order, waits its turn, can be called off and r
 	await me.call('film', id, { length: 30 });
 	await me.until(({ jobs }) => jobs.find((one) => one.id === id).filmProblem, 'the fault is told');
 	assert.deepEqual([(await job(id)).filmProblem, (await job(id)).films.length], ['@film.differs', 2], 'a film that does not end with the model is thrown away');
+	// Why there is none: in words, with what to do, and in the log with what the browser said.
+	const fault = async (how) => {
+		mood(how);
+		await me.call('film', id, { length: 30 });
+		await me.until(({ jobs }) => jobs.find((one) => one.id === id).filmProblem, 'the fault is told');
+		return (await job(id)).filmProblem;
+	};
+	const tries = filmed().filter(({ folder }) => folder).length;
+	assert.match(await fault({ dead: true }), /^@film\.noStart\|/);
+	assert.equal(filmed().filter(({ folder }) => folder).length, tries + 2, 'it has tried another folder too');
+	assert.match(readFileSync(join(home, '.program/log.txt'), 'utf8'), /ended after .* 3\n\s+no right to write here/);
+	assert.equal(await fault({ broken: true }), '@film.pageBroke|the plugins did not come');
 	mood({});
 	await me.call('filmRemove', id, films[0].file);
 	assert.equal((await job(id)).films.length, 1);

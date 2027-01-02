@@ -59,6 +59,8 @@ pub struct Making {
 pub struct Room {
     frame: Mutex<Option<Arc<Frame>>>,
     arrived: Notify,
+    /// What the page has said on its way, before it has a line of its own.
+    words: mpsc::UnboundedSender<String>,
     parts: Mutex<BTreeMap<u32, Vec<u8>>>,
     news: mpsc::UnboundedSender<(String, Value)>,
     /// Another program on this computer that writes the film, where the browser cannot.
@@ -67,6 +69,9 @@ pub struct Room {
 impl Room {
     pub fn keep(&self, part: u32, data: Vec<u8>) {
         self.parts.lock().unwrap().insert(part, data);
+    }
+    pub fn hear(&self, said: &str) {
+        let _ = self.words.send(said.chars().take(600).collect());
     }
     pub async fn picture(&self, data: &[u8], hold: u32) -> bool {
         let mut writer = self.writer.lock().await;
@@ -127,35 +132,88 @@ pub fn able() -> bool {
     !launch::browsers().is_empty()
 }
 
+/// Where a browser may keep its things for the time of a film. The documents may be guarded by the system or be copied to a
+/// cloud while they are written, and then a browser ends at once. So they are only the second try.
+fn places(app: &App) -> [PathBuf; 2] { [std::env::temp_dir().join(format!("BlockWebAI-film-{}", app.port)), app.program.join("film")] }
+/// What a browser left behind when the program was ended in the middle of a film.
+pub fn sweep(app: &App) { for place in places(app) { let _ = fs::remove_dir_all(place); } }
+fn called(program: &Path) -> &'static str {
+    let name = program.file_stem().unwrap_or_default().to_string_lossy().to_lowercase();
+    if name.contains("edge") { "Edge" } else if name.contains("brave") { "Brave" } else if name.contains("chromium") { "Chromium" } else { "Chrome" }
+}
+/// How long the browser may take to start, and how long the page to be asked for and to be ready. The first start after an
+/// update is slow, and a guard against viruses reads every file first.
+const START: Duration = Duration::from_secs(60);
+const ASKED: Duration = Duration::from_secs(90);
+const READY: Duration = Duration::from_secs(240);
+
 impl Stage {
     async fn open(app: &Arc<App>, choice: &Choice) -> Answer<Stage> {
+        if choice.own { return Stage::wait(app, choice, None).await }
+        let mut last = "@film.noBrowser".to_string();
+        for program in launch::browsers() {
+            for place in places(app) {
+                match Stage::wait(app, choice, Some((&program, &place))).await {
+                    Ok(stage) => return Ok(stage),
+                    Err(problem) => {
+                        app.note(&format!("film: {} in {}: {problem}", program.display(), place.display()));
+                        // Only a browser that did not start may do so elsewhere.
+                        let again = problem.starts_with("@film.noStart");
+                        last = problem;
+                        if !again { break }
+                    }
+                }
+            }
+        }
+        Err(last)
+    }
+    /// One try, in one browser or in the open window.
+    async fn wait(app: &Arc<App>, choice: &Choice, browser: Option<(&Path, &Path)>) -> Answer<Stage> {
         let key = secret();
         let (news, heard) = mpsc::unbounded_channel();
-        let room = Arc::new(Room { frame: Mutex::new(None), arrived: Notify::new(), parts: Mutex::default(), news, writer: Default::default() });
+        let (words, mut said) = mpsc::unbounded_channel();
+        let room = Arc::new(Room { frame: Mutex::new(None), arrived: Notify::new(), words, parts: Mutex::default(), news, writer: Default::default() });
         app.rooms.lock().unwrap().insert(key.clone(), room.clone());
         let page = format!("http://a.localhost:{}/bb/index.html?film={key}&l={}", app.port, lang::code());
         let (width, height) = choice.size();
-        let mut line = Value::Null;
-        let browser = if choice.own {
-            let window = app.window().ok_or_else(|| crate::lang::t("trouble.window"))?;
-            app.tell(&window, "film", json!({ "key": key, "width": f64::from(width) / SCALE, "height": f64::from(height) / SCALE }));
-            None
-        } else {
-            let (browser, address) = launch_unseen(app, &page, (width, height)).await?;
-            line = address.into();
-            Some(browser)
-        };
-        let arrived = timeout(Duration::from_secs(150), room.arrived.notified()).await;
-        let frame = room.frame.lock().unwrap().clone();
-        let Some(frame) = frame.filter(|_| arrived.is_ok()) else {
-            app.rooms.lock().unwrap().remove(&key);
-            app.push("filmEnd", json!({ "key": key }));
-            return Err("@film.noPage".into());
-        };
-        let stage = Stage { room, frame, heard, key: key.clone(), app: app.clone(), _browser: browser };
-        let to = if choice.own { format!("/film/{key}") } else { format!("http://a.localhost:{}/film/{key}", app.port) };
-        stage.ask("set", json!([{ "devtools": line, "width": width, "height": height, "scale": SCALE, "sink": to, "tall": choice.tall }])).await?;
-        Ok(stage)
+        let (since, mut line) = (Instant::now(), Value::Null);
+        let come = async {
+            let running = if let Some((program, place)) = browser {
+                let (running, address) = launch_unseen(app, &page, (width, height), program, place).await?;
+                line = address.into();
+                Some(running)
+            } else {
+                let window = app.window().ok_or_else(|| crate::lang::t("trouble.window"))?;
+                app.tell(&window, "film", json!({ "key": key, "width": f64::from(width) / SCALE, "height": f64::from(height) / SCALE }));
+                None
+            };
+            let (opened, mut asked) = (Instant::now(), false);
+            loop {
+                let left = (if asked { READY } else { ASKED }).saturating_sub(opened.elapsed());
+                tokio::select! {
+                    () = room.arrived.notified() => if let Some(frame) = room.frame.lock().unwrap().clone() { return Ok((running, frame)) },
+                    Some(word) = said.recv() => match word.strip_prefix('!') {
+                        Some(problem) => return Err(if problem.starts_with("@film.") { problem.to_string() } else { format!("@film.pageBroke|{problem}") }),
+                        None => { if word == "open" { asked = true } else { app.note(&format!("film: the page says: {word}")) } }
+                    },
+                    () = sleep(left) => return Err(format!("@film.{}|{}", if asked { "slowPage" } else { "noPage" }, browser.map_or("", |(program, _)| called(program)))),
+                }
+            }
+        }.await;
+        match come {
+            Ok((running, frame)) => {
+                if browser.is_some() { app.note(&format!("film: open after {:.1} s", since.elapsed().as_secs_f64())) }
+                let stage = Stage { room, frame, heard, key: key.clone(), app: app.clone(), _browser: running };
+                let to = if choice.own { format!("/film/{key}") } else { format!("http://a.localhost:{}/film/{key}", app.port) };
+                stage.ask("set", json!([{ "devtools": line, "width": width, "height": height, "scale": SCALE, "sink": to, "tall": choice.tall }])).await?;
+                Ok(stage)
+            }
+            Err(problem) => {
+                app.rooms.lock().unwrap().remove(&key);
+                app.push("filmEnd", json!({ "key": key }));
+                Err(problem)
+            }
+        }
     }
     async fn ask(&self, act: &str, args: Value) -> Answer {
         self.frame.ask(json!({ "act": act, "args": args }), PATIENCE).await
@@ -178,36 +236,47 @@ impl Stage {
     }
 }
 
-async fn launch_unseen(app: &App, page: &str, (width, height): (u32, u32)) -> Answer<(Browser, String)> {
-    let mut last = "@film.noBrowser".to_string();
-    for program in launch::browsers() {
-        let folder = app.program.join("film").join(short());
-        fs::create_dir_all(&folder).map_err(say(lang::t("error.folder")))?;
-        let mut command = Command::new(&program);
-        command.args(["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
-            "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--mute-audio", "--hide-scrollbars", "--force-color-profile=srgb",
-            // Without a graphics card it draws slowly, but it draws.
-            "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader"]);
-        command.arg(format!("--user-data-dir={}", folder.display())).arg(format!("--window-size={width},{height}"));
-        // Only our own page may use the line for pictures of the window.
-        command.arg(format!("--remote-allow-origins=http://a.localhost:{}", app.port));
-        if let Ok(more) = std::env::var("BLOCKWEBAI_BROWSER_ARGS") { command.args(more.split_whitespace()); }
-        command.arg(page).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).kill_on_drop(true);
-        #[cfg(windows)]
-        command.creation_flags(0x0800_0000);
-        let child = match command.spawn() { Ok(child) => child, Err(error) => { last = error.to_string(); let _ = fs::remove_dir_all(&folder); continue } };
-        let mut browser = Browser { child: Some(child), folder: folder.clone() };
-        let end = Instant::now() + Duration::from_secs(30);
-        while Instant::now() < end {
-            if let Some((port, path)) = fs::read_to_string(folder.join("DevToolsActivePort")).ok().as_deref().and_then(|text| text.trim().split_once('\n')) {
-                return Ok((browser, format!("ws://127.0.0.1:{}{}", port.trim(), path.trim())));
-            }
-            if browser.child.as_mut().is_some_and(|child| child.try_wait().is_ok_and(|end| end.is_some())) { break }
-            sleep(Duration::from_millis(60)).await;
+async fn launch_unseen(app: &App, page: &str, (width, height): (u32, u32), program: &Path, place: &Path) -> Answer<(Browser, String)> {
+    let name = called(program);
+    let failed = |why: String| { app.note(&format!("film: {why}")); format!("@film.noStart|{name}") };
+    let folder = place.join(short());
+    fs::create_dir_all(&folder).map_err(|error| failed(format!("{}: {error}", folder.display())))?;
+    let mut command = Command::new(program);
+    command.args(["--headless=new", "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-background-networking", "--disable-component-update",
+        "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--disable-backgrounding-occluded-windows", "--mute-audio", "--hide-scrollbars", "--force-color-profile=srgb",
+        // Without a graphics card it draws slowly, but it draws.
+        "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader",
+        // Started as administrator it would start itself once more with fewer rights, and lose sight of us.
+        "--do-not-de-elevate", "--enable-logging=stderr", "--log-level=2"]);
+    command.arg(format!("--user-data-dir={}", folder.display())).arg(format!("--window-size={width},{height}"));
+    // Only our own page may use the line for pictures of the window.
+    command.arg(format!("--remote-allow-origins=http://a.localhost:{}", app.port));
+    if let Ok(more) = std::env::var("BLOCKWEBAI_BROWSER_ARGS") { command.args(more.split_whitespace()); }
+    let words = folder.join("said.txt");
+    let ear = fs::File::create(&words).map_or_else(|_| Stdio::null(), Stdio::from);
+    command.arg(page).stdin(Stdio::null()).stdout(Stdio::null()).stderr(ear).kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(0x0800_0000);
+    let child = match command.spawn() {
+        Ok(child) => child,
+        Err(error) => {
+            let _ = fs::remove_dir_all(&folder);
+            return Err(failed(format!("{}: {error}", program.display())));
         }
-        last = "@film.noPage".into();
+    };
+    let mut browser = Browser { child: Some(child), folder: folder.clone() };
+    let (since, mut ended) = (Instant::now(), None);
+    // One that has ended may have handed over to another of its kind, which still writes down where it is.
+    while since.elapsed() < START && ended.as_ref().is_none_or(|(code, at): &(std::process::ExitStatus, Instant)| at.elapsed() < Duration::from_secs(if code.success() { 8 } else { 2 })) {
+        if let Some((port, path)) = fs::read_to_string(folder.join("DevToolsActivePort")).ok().as_deref().and_then(|text| text.trim().split_once('\n')) {
+            return Ok((browser, format!("ws://127.0.0.1:{}{}", port.trim(), path.trim())));
+        }
+        if ended.is_none() && let Some(Ok(Some(code))) = browser.child.as_mut().map(Child::try_wait) { ended = Some((code, Instant::now())) }
+        sleep(Duration::from_millis(60)).await;
     }
-    Err(last)
+    let said = fs::read(&words).map(|text| String::from_utf8_lossy(&text).lines().filter(|line| !line.trim().is_empty()).take(12).collect::<Vec<_>>().join("\n    ")).unwrap_or_default();
+    let how = ended.map_or_else(|| format!("no answer in {} s", START.as_secs()), |(code, at)| format!("ended after {:.1} s with {code}", at.duration_since(since).as_secs_f64()));
+    Err(failed(format!("{}: {how}\n    {said}", program.display())))
 }
 
 /// Starts a film. It waits in line if there is another.
@@ -232,7 +301,7 @@ pub fn start(session: &Arc<Session>, choice: Choice) -> Answer<()> {
                 session.app.attention(&session, "filmed");
             }
             Some(Err(problem)) => {
-                eprintln!("[film {}] {problem}", session.id);
+                session.app.note(&format!("film of {}: {problem}", session.id));
                 session.set(|work| work.job.film_problem = problem);
             }
             None => session.changed(),

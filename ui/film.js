@@ -52,7 +52,12 @@ export function filmed(job, state, version) {
 			h('p.dim-text.small', film.phase === 'filming' && minutes > 0 ? t('film.left', { n: minutes }) : t(film.choice.own ? 'film.keepOpen' : 'film.background')),
 			h('.row', h('button', { onclick: () => quietly(ask('filmStop', job.id)) }, t('sheet.cancel'))));
 	}
-	const problem = filmProblem ? h('p.problem', { role: 'alert' }, said(filmProblem)) : null;
+	// A browser that cannot be started unseen still has this window.
+	const here = /^@film\.(noStart|noPage|slowPage|pageBroke)/.test(filmProblem ?? '') && !SAFARI;
+	const problem = filmProblem ? [h('p.problem', { role: 'alert' }, said(filmProblem)), here ? h('p.dim-text.small', t('film.hereAbout')) : null, here ? h('button.main', { onclick: (e) => {
+		e.target.disabled = true;
+		begin(job, { ...wished(state), own: true }).catch(() => (e.target.disabled = false));
+	} }, t('film.here')) : null] : null;
 	if (!films.length) {
 		const now = wished(state);
 		const go = h('button', { onclick: () => {

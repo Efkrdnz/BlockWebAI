@@ -63,7 +63,7 @@ async function blockbench() {
 function page() {
 	const source = checkout('blockbench'), out = join(dist, 'bb');
 	const theirs = readFileSync(join(source, 'index.html'), 'utf8');
-	const changed = theirs.replace(/\s*<link rel="manifest"[^>]*>/, '').replace('<head>', '<head>\n\t<script src="desk/boot.js"></script>').replace('</body>', '\t<script type="module">import(new URLSearchParams(location.search).has("film") ? "./desk/film.js" : "./desk/agent.js")</script>\n</body>');
+	const changed = theirs.replace(/\s*<link rel="manifest"[^>]*>/, '').replace('<head>', '<head>\n\t<script src="desk/boot.js"></script>').replace('</body>', '\t<script type="module">const film = new URLSearchParams(location.search).get("film"); import(film ? "./desk/film.js" : "./desk/agent.js").catch((error) => film && fetch(`/film/${film}/said`, { method: "POST", body: `!${error.message}` }))</script>\n</body>');
 	if (!changed.includes('desk/boot.js') || !changed.includes('desk/agent.js')) throw new Error("Blockbench's page looks different now.");
 	writeFileSync(join(out, 'index.html'), changed);
 }

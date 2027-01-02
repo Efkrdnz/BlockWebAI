@@ -268,6 +268,7 @@ async fn film_part(State(door): State<Door>, Path((key, what)): Path<(String, St
     let Some(room) = room(&door, &key) else { return StatusCode::FORBIDDEN.into_response() };
     match what.as_str() {
         "part" => room.keep(n, body.to_vec()),
+        "said" => room.hear(&String::from_utf8_lossy(&body)),
         "picture" => if !room.picture(&body, hold).await { return StatusCode::GONE.into_response() },
         _ => return StatusCode::NOT_FOUND.into_response(),
     }

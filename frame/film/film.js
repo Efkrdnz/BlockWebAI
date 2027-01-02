@@ -203,7 +203,13 @@ async function own() {
 }
 window.__film = api;
 
+/** To the program, as long as there is no line yet. What begins with ! is the end of it. */
+const said = (text) => parentKey && fetch(`/film/${parentKey}/said`, { method: 'POST', body: text }).catch(() => {});
+const parentKey = params.get('film') !== 'by-hand' && params.get('film');
+const has3d = () => { const canvas = document.createElement('canvas'); return !!(canvas.getContext('webgl2') ?? canvas.getContext('webgl')); };
+
 async function start() {
+	if (!has3d()) throw new Error('@film.no3d');
 	await until(() => typeof BBPlugin === 'function' && typeof MediaPreview === 'object' && MediaPreview && Blockbench.setup_successful, 'interface');
 	window.confirm = () => true;
 	const content = await (await fetch('desk/geckolib.js')).text();
@@ -224,7 +230,10 @@ async function start() {
 		}
 		line.send(JSON.stringify(reply));
 	};
-	line.onclose = () => parent !== window && parent.postMessage({ desk: 'gone' }, '*');
+	line.onclose = () => { if (films) ask('quit').catch(() => {}); if (parent !== window) parent.postMessage({ desk: 'gone' }, '*'); };
 	line.onopen = () => tell('ready', {});
 }
+said('open');
+addEventListener('error', ({ message, filename, lineno }) => said(`${message} (${filename}:${lineno})`));
 window.__ready = start();
+window.__ready.catch((error) => said(`!${String(error?.message ?? error)}`));

@@ -110,8 +110,8 @@ export function compose(body, clip, { fps = 60 } = {}) {
 		const chain = chainOf(body, stroke.bone, stroke.reach), limb = chain.filter((i) => list[i].role !== 'trunk' || i === stroke.bone), trunk = chain.filter((i) => !limb.includes(i));
 		chain.forEach((i) => drawn.add(i));
 		if (stroke.kind === 'swing' && loop && list[stroke.bone].end && list[stroke.bone].role === 'leg' && closed(stroke.way)) {
-			step(body, all, stroke, { first, count, before });
-			report.push({ stroke, off: 0, short: 0, real: stroke.way, of: length(stroke.way), hit: null, chain });
+			const stride = step(body, all, stroke, { first, count, before });
+			report.push({ stroke, stride, off: 0, short: 0, real: stroke.way, of: length(stroke.way), hit: null, chain });
 			continue;
 		}
 		const grip = new Vector3(...stroke.grip), index = (j) => (loop ? (((first + j) % (frames - 1)) + frames - 1) % (frames - 1) : first + j);
@@ -255,6 +255,8 @@ function step(body, all, stroke, { first, count, before }) {
 		const sole = turn.multiply(still[bone].q);
 		pose.rot.set(anglesFor(body, bone, sole, frames[body.bones[bone].parent].q, pose.rot.slice(bone * 3, bone * 3 + 3)), bone * 3);
 	}
+	// How far the ground goes by in the whole loop. So the game can walk it as fast as the creature really moves.
+	return (long / on) * rounds;
 }
 
 /** A correction drawn on a stopped moment: full there, gone a little before and after. No other bone is touched. */

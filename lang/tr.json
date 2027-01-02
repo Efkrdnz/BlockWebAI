@@ -468,7 +468,7 @@
 	"made.javaAbout": "Başka mod istemez, ama sade blok ve eşyalar hareket etmez, parçaları da sadece 22,5 derecelik adımlarla döner. Kavisler daha köşeli çıkar.",
 	"made.creatureAbout": "Başka mod istemez. Model ve hareket için Java sınıfları alırsın.",
 	"made.plainAbout": "Başka mod istemez. Hareket, parlama ve serbestçe dönen parçalar, hepsi kalır.",
-	"made.plainItems": "Başka mod istemez, hareket ve parlama kalır. Yalnız eşyalar için: başka bir şey çıkarsa GeckoLib için yapılır.",
+	"made.plainItems": "Başka mod istemez, hareket ve parlama kalır. Eşyalarda, 1.21.1’de entity’lerde de çalışır. Diğerleri GeckoLib için yapılır.",
 	"made.armorAbout": "Zırh GeckoLib ister: sade Minecraft dosyadan zırh modeli almaz.",
 	"made.change": "Değiştir",
 	"made.other": "Başkası için yeniden yap",
@@ -694,5 +694,6 @@
 	"bone.staff": "asa",
 	"bone.shield": "kalkan",
 	"bone.root": "kök",
-	"bone.pauldron": "omuz zırhı"
+	"bone.pauldron": "omuz zırhı",
+	"plain.otherGameMob": "Entity’ler başka mod olmadan şimdilik yalnızca NeoForge 1.21.1’de çalışıyor, senin modun ise {game} için. Hiçbir şey yazılmadı. Bunun yerine GeckoLib için yap."
 }

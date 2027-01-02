@@ -29,5 +29,7 @@ export function animationOf(body, made, { name, loop, old, signs = false, id }) 
 		}
 		if (keyframes.length) { const key = bone.uuid; animators[key] = { name: bone.name, type: 'bone', ...animators[key], keyframes: [...(animators[key]?.keyframes ?? []), ...keyframes] }; }
 	}
-	return { ...old, uuid: old?.uuid ?? id(), name, loop: loop ? 'loop' : made.stays ? 'hold' : 'once', override: old?.override ?? false, length: made.seconds, snapping: fps, selected: false, anim_time_update: old?.anim_time_update ?? '', blend_weight: old?.blend_weight ?? '', start_delay: old?.start_delay ?? '', loop_delay: old?.loop_delay ?? '', animators };
+	// What the renderer of the game wants to know besides: when the blow lands, and how far one round of a walk goes.
+	const hit = Math.max(0, ...made.report.map((r) => r.hit ?? 0)), stride = Math.max(0, ...made.report.map((r) => r.stride ?? 0)), facts = { ...(hit ? { hit } : {}), ...(stride ? { stride } : {}) };
+	return { ...old, ...(hit || stride ? { blockwebai: facts } : {}), uuid: old?.uuid ?? id(), name, loop: loop ? 'loop' : made.stays ? 'hold' : 'once', override: old?.override ?? false, length: made.seconds, snapping: fps, selected: false, anim_time_update: old?.anim_time_update ?? '', blend_weight: old?.blend_weight ?? '', start_delay: old?.start_delay ?? '', loop_delay: old?.loop_delay ?? '', animators };
 }

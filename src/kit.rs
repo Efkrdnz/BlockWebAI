@@ -29,7 +29,7 @@ static KIT: LazyLock<Kit> = LazyLock::new(|| {
     Kit { files, game, version }
 });
 /// What draws a weapon in one kind of game, such as `neoforge-1.21.1`.
-pub fn renderer(game: &str) -> String { KIT.game.get(&format!("game/{game}/AnimatedWeapons.java")).and_then(Value::as_str).unwrap_or("").replace('\r', "") }
+pub fn renderer(game: &str, file: &str) -> String { KIT.game.get(&format!("game/{game}/{file}")).and_then(Value::as_str).unwrap_or("").replace('\r', "") }
 pub fn page(name: &str) -> String { KIT.files.get(name).and_then(Value::as_str).unwrap_or("").trim().to_string() }
 
 /// The files inside a model, if it is still just as they made it. Somebody who has worked on it in Blockbench would lose that

@@ -37,12 +37,12 @@ function target(way, kind = '') {
 		// Armour of plain Minecraft is no model file.
 		for (const option of ways.options) option.disabled = now.kind === 'armor' && option.value.startsWith('java');
 		if (now.kind === 'armor') ways.value = now.way = now.way.replace('java', 'geckolib');
-		// The renderer that comes along draws items only.
-		const item = ['', 'item'].includes(now.kind);
-		for (const option of ways.options) if (option.value.startsWith('plain')) option.disabled = !item;
-		if (!item && now.way.startsWith('plain')) ways.value = now.way = now.way.endsWith('1.20.1') ? 'geckolib-1.20.1' : 'geckolib-1.21.1';
-		const [drawn] = now.way.split('-');
-		show(note, [drawn, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : drawn === 'plain' ? t(now.kind ? 'made.plainAbout' : 'made.plainItems') : drawn === 'java' ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
+		// The renderers that come along draw items, and creatures in 1.21.1.
+		const drawn = (way) => ['', 'item'].includes(now.kind) || (now.kind === 'creature' && way === 'plain-1.21.1');
+		for (const option of ways.options) if (option.value.startsWith('plain')) option.disabled = !drawn(option.value);
+		if (!drawn(now.way) && now.way.startsWith('plain')) ways.value = now.way = now.way.endsWith('1.20.1') ? 'geckolib-1.20.1' : 'geckolib-1.21.1';
+		const [by] = now.way.split('-');
+		show(note, [by, now.kind], () => (now.kind === 'armor' ? t('made.armorAbout') : by === 'plain' ? t(now.kind ? 'made.plainAbout' : 'made.plainItems') : by === 'java' ? t(now.kind === 'creature' ? 'made.creatureAbout' : 'made.javaAbout') : null));
 	};
 	const node = h('.target', h('span', t('made.title')), h('.row.tight', pick('kind', KINDS.map((kind) => [kind, t(`kind.${kind || 'auto'}`)]), t('made.kind')), ways), note);
 	draw();

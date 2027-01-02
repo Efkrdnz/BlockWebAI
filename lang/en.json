@@ -489,7 +489,7 @@
 	"made.javaAbout": "Needs no other mod, but plain blocks and items don’t move, and their parts turn only in steps of 22.5°. Curves come out more angular.",
 	"made.creatureAbout": "Needs no other mod. You get Java classes for the model and its movement.",
 	"made.plainAbout": "Needs no other mod. Everything stays: movement, glow and freely turned parts.",
-	"made.plainItems": "Needs no other mod and keeps movement and glow. Works for items only: anything else is made for GeckoLib.",
+	"made.plainItems": "Needs no other mod and keeps movement and glow. Works for items, and for entities in 1.21.1. Anything else is made for GeckoLib.",
 	"made.armorAbout": "Armor needs GeckoLib: plain Minecraft takes no armor model from a file.",
 	"made.change": "Change",
 	"made.other": "Make it again for something else",
@@ -715,5 +715,6 @@
 	"bone.staff": "staff",
 	"bone.shield": "shield",
 	"bone.root": "root",
-	"bone.pauldron": "shoulder plate"
+	"bone.pauldron": "shoulder plate",
+	"plain.otherGameMob": "Without another mod, entities work in NeoForge 1.21.1 only so far, but your mod is for {game}. Nothing was written. Make it for GeckoLib instead."
 }

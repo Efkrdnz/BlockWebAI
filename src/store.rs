@@ -121,9 +121,9 @@ impl Made {
         made.settle();
         made
     }
-    /// Once it is known what it becomes: the renderer of `plain` draws items only.
+    /// Once it is known what it becomes: the renderers of `plain` draw items, and creatures in 1.21.1.
     pub fn settle(&mut self) {
-        if self.plain() && !["", "item"].contains(&self.kind.as_str()) { self.way = format!("geckolib-{}", if self.version() == "1.20.1" { "1.20.1" } else { "1.21.1" }) }
+        if self.plain() && !["", "item"].contains(&self.kind.as_str()) && !(self.kind == "creature" && self.version() == "1.21.1") { self.way = format!("geckolib-{}", if self.version() == "1.20.1" { "1.20.1" } else { "1.21.1" }) }
     }
     /// Built as for GeckoLib, but drawn in the game by a renderer that comes along, see plain.rs.
     pub fn plain(&self) -> bool {
@@ -161,9 +161,11 @@ impl Made {
         if self.java() && (self.kind.is_empty() || self.kind == "creature") {
             text += "\nA creature of plain Minecraft is built from Java model classes: whole pixels, box UV, bones that turn freely, clips that the engine writes as Java code.";
         }
-        if self.plain() {
+        if self.plain() && self.kind == "creature" {
+            text += "\nIn the game the creature needs no other mod, its own renderer draws it. Build it exactly as for GeckoLib: every part turns freely, glow and bones that move are all there. By these names the game plays its clips: misc.idle and move.walk loop, attack.strike, misc.hurt and misc.death play once. It faces north and stands on y 0. Give every joint a bone of its own with a plain name (body, chest, neck, head, jaw, left_arm, left_forearm, left_hand, left_leg, left_shin, left_foot, tail, and the same on the right), with the pivot where the joint is: the user can draw movements onto these later.";
+        } else if self.plain() {
             text += "\nIn the game the item needs no other mod, its own renderer draws it. Build it exactly as for GeckoLib: every part turns freely, flat cut planes, glow, moving textures and bones that move are all there. One clip that loops plays all the time (misc.idle), and a clip that plays once and is called attack.swing plays at every hit; other clips stay unseen.";
-            if self.kind.is_empty() { text += " This is for items only: a block, a creature or armour is made for GeckoLib." }
+            if self.kind.is_empty() { text += " This is for items, and in 1.21.1 for creatures as well (bb_project then takes geckolib4.entity, a pivot at every joint, clips called misc.idle, move.walk, attack.strike, misc.hurt and misc.death): a block or armour is made for GeckoLib." }
         }
         text
     }
@@ -446,6 +448,7 @@ mod tests {
         assert!(Made::new("block", "geckolib-1.21.1", "").told().starts_with("geckolib4.block"));
         let plain = Made::new("item", "plain-1.21.4", "");
         assert!(plain.told().starts_with("geckolib4.item") && plain.told().contains("freely") && plain.plain() && !plain.java() && !plain.still());
+        assert!(Made::new("creature", "plain-1.21.1", "").plain() && Made::new("creature", "plain-1.21.1", "").told().contains("left_forearm"));
         assert!(Made::new("creature", "plain-1.21.4", "").way == "geckolib-1.21.1" && Made::new("block", "plain-1.20.1", "").way == "geckolib-1.20.1");
         assert_eq!(Made::new("", "", "plain-1.21.4").way, "plain-1.21.4");
         assert!(Made::new("item", "java-1.21.1", "").still() && !Made::new("creature", "java-1.21.1", "").still());

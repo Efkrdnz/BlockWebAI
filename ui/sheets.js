@@ -4,6 +4,7 @@ import { ask, dialog, h, head, narrow, quietly, show, sure, toast } from './dom.
 import { language, LANGUAGES, said, t } from './lang.js';
 import { photo } from './model.js';
 import { line, post } from './net.js';
+import { look } from './update.js';
 
 const WISHES = ['thinner', 'thicker', 'detail', 'glowing'];
 const OPPOSITE = { thinner: 'thicker', thicker: 'thinner' };
@@ -172,6 +173,7 @@ export function settings(state, quit) {
 		row('language', pick('language', Object.entries(LANGUAGES), language(), (code) => ask('language', code))),
 		local ? h('.set-row', h('span', t('settings.phone')), h('button', { onclick: () => (node.close(), openDevices(network)) }, t('settings.connect'))) : null,
 		local ? h('.set-row', h('span', t('settings.files'), h('small', home)), h('button', { onclick: () => quietly(ask('openFolder')) }, t('settings.open'))) : null,
+		local ? h('.set-row', h('span', t('settings.newVersions'), h('small', t('settings.newVersionsAbout'))), h('button', { onclick: () => quietly(look().then((found) => found && node.close())) }, t('settings.look'))) : null,
 		local ? h('label.check', h('span', t('settings.expert'), h('small', t('settings.expertAbout'))), h('input', { type: 'checkbox', checked: now.expert, onchange: (e) => quietly(ask('settings', { expert: e.target.checked })) })) : null),
 		h('p.dim-text.small', t('settings.about', { version, blockbench: blockbench.version })),
 		h('.row.apart', local ? h('button.bare', { onclick: () => (node.close(), quit()) }, t('quit.go')) : null, h('button.main', { onclick: () => node.close() }, t('settings.done'))));

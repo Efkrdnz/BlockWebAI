@@ -23,6 +23,12 @@ pub fn short() -> String {
 pub fn hash(data: impl AsRef<[u8]>) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(data))
 }
+/// Of a large file, as sha256sum writes it.
+pub fn hash_of(path: &Path) -> io::Result<String> {
+    let mut all = Sha256::new();
+    io::copy(&mut fs::File::open(path)?, &mut all)?;
+    Ok(all.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
 /// Takes the same time wherever the difference is.
 pub fn same(a: &str, b: &str) -> bool {
     a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0, |all, (x, y)| all | (x ^ y)) == 0

@@ -2,6 +2,8 @@
 //   npm test            BLOCKWEBAI_BIN=<file> to test another build than target/debug
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { createServer } from 'node:net';
@@ -15,7 +17,7 @@ import { Client } from './client.mjs';
 
 const windows = process.platform === 'win32';
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
-const BIN = process.env.BLOCKWEBAI_BIN || join(root, 'target/debug', windows ? 'blockwebai.exe' : 'blockwebai');
+const BUILT = process.env.BLOCKWEBAI_BIN || join(root, 'target/debug', windows ? 'blockwebai.exe' : 'blockwebai');
 /** Words in front of the program: with ["wine"] the Windows build is tried on Linux. */
 const RUN = JSON.parse(process.env.BLOCKWEBAI_RUN || '[]');
 const home = realpathSync(mkdtempSync(join(tmpdir(), 'bwai-test-')));
@@ -23,6 +25,8 @@ const home = realpathSync(mkdtempSync(join(tmpdir(), 'bwai-test-')));
 const bin = join(home, 'bin');
 const nowhere = join(home, 'nowhere');
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** It may change itself, so it is a copy that does it. */
+const BIN = process.platform === 'linux' && !RUN.length ? join(home, 'program/blockwebai') : BUILT;
 const PIXEL = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 /** What a file of Blockbench holds, as far as the program itself looks into it. */
@@ -33,7 +37,7 @@ const BLADE = {
 	elements: [{ uuid: 'c', type: 'cube', from: [0, 0, 0], to: [1, 9, 1], rotation: [0, 10, 33], origin: [0, 0, 0], faces: { north: { uv: [0, 0, 1, 1], texture: 0 } } }],
 };
 
-const launch = (...args) => spawn(RUN[0] ?? BIN, [...RUN.slice(1), ...(RUN.length ? [BIN] : []), ...args], { env: { ...process.env, ...(RUN.length || windows ? {} : { PATH: bin, HOME: nowhere }), STANDIN: join(home, 'standin'), BLOCKWEBAI_HOME: RUN.length ? `Z:${home}` : home, BLOCKWEBAI_STAY: '1', BLOCKWEBAI_BROWSER: join(bin, 'browser') }, stdio: ['pipe', 'pipe', 'inherit'] });
+const launch = (...args) => spawn(RUN[0] ?? BIN, [...RUN.slice(1), ...(RUN.length ? [BIN] : []), ...args], { env: { ...process.env, ...(RUN.length || windows ? {} : { PATH: bin, HOME: nowhere }), STANDIN: join(home, 'standin'), BLOCKWEBAI_HOME: RUN.length ? `Z:${home}` : home, BLOCKWEBAI_STAY: '1', BLOCKWEBAI_BROWSER: join(bin, 'browser'), BLOCKWEBAI_RELEASES: `http://127.0.0.1:${github.address().port}` }, stdio: ['pipe', 'pipe', 'inherit'] });
 const firstLine = (child) => new Promise((resolve, reject) => {
 	const lines = createInterface({ input: child.stdout });
 	lines.once('line', resolve);
@@ -41,6 +45,10 @@ const firstLine = (child) => new Promise((resolve, reject) => {
 	child.once('error', reject);
 });
 const ended = (child) => (child.exitCode !== null ? Promise.resolve(child.exitCode) : new Promise((resolve) => child.once('exit', resolve)));
+
+/** In the place of GitHub. Says nothing until a test gives it something to say. */
+let latest, newest;
+const github = http.createServer((request, answer) => (latest && request.url.endsWith('latest.json') ? answer.end(latest) : newest && request.url.endsWith('.zip') ? answer.end(newest) : answer.writeHead(404).end()));
 
 let port, program, entry, me, base;
 
@@ -175,6 +183,7 @@ function oldDesk() {
 }
 const install = (name = 'claude') => (copyFileSync(join(root, 'tests/claude.cjs'), join(bin, name)), chmodSync(join(bin, name), 0o755));
 before(async () => {
+	await new Promise((done) => github.listen(0, '127.0.0.1', done));
 	mkdirSync(join(home, '.program'), { recursive: true });
 	// Says what it was given, repeats what it hears, and ends when told.
 	writeFileSync(join(home, 'shell.cjs'), `
@@ -184,6 +193,10 @@ before(async () => {
 	const shell = process.env.BLOCKWEBAI_TEST_SHELL ? JSON.parse(process.env.BLOCKWEBAI_TEST_SHELL) : [process.execPath, join(home, 'shell.cjs')];
 	writeFileSync(join(home, '.program/settings.json'), JSON.stringify({ shell }));
 	mkdirSync(join(home, 'standin'));
+	if (BIN !== BUILT) {
+		mkdirSync(dirname(BIN));
+		copyFileSync(BUILT, BIN);
+	}
 	mkdirSync(bin);
 	mkdirSync(nowhere);
 	mood({ picky: true });
@@ -207,6 +220,7 @@ before(async () => {
 });
 after(async () => {
 	me?.close();
+	github.close();
 	if (program?.exitCode === null) program.kill();
 	rmSync(home, { recursive: true, force: true, maxRetries: 5 });
 });
@@ -658,6 +672,34 @@ test('the window closes and opens again, and the work goes on where it was', { s
 	assert.equal(now.versions.length, 3);
 });
 
+test('a newer version waits for the models, and begins no new ones', { skip: process.platform !== 'linux' || RUN.length > 0 }, async () => {
+	const folder = join(home, 'newer');
+	mkdirSync(folder);
+	writeFileSync(join(folder, 'blockwebai'), '#!/bin/sh\necho "BlockWebAI 99.0.0"\n', { mode: 0o755 });
+	execFileSync('zip', ['-q', 'x.zip', 'blockwebai'], { cwd: folder });
+	newest = readFileSync(join(folder, 'x.zip'));
+	latest = JSON.stringify({ version: '99.0.0', files: { 'BlockWebAI-linux.zip': { sha256: createHash('sha256').update(newest).digest('hex'), size: newest.length } } });
+	assert.equal((await me.call('state')).update, null);
+	assert.equal(await me.call('lookForUpdate'), true);
+	mood({ slow: 4000 });
+	await me.call('settings', { many: 1 });
+	const [now, later] = [await me.call('describe', 'a slow sword', {}), await me.call('describe', 'a later sword', {})];
+	await reaches(now, 'making');
+	await me.call('getUpdate');
+	await me.until(({ update }) => update.step === 'waiting', 'it waits');
+	// There is room for the other one now, but it stays in the line.
+	await me.call('settings', { many: 2 });
+	await wait(5000);
+	assert.deepEqual([(await job(now)).state, (await job(later)).state, program.exitCode], ['making', 'waiting', null]);
+	await me.call('noUpdate');
+	const { update } = await me.until(({ update }) => update.step === 'there', 'it is called off');
+	assert.equal(update.problem, '');
+	await reaches(later, 'making');
+	assert.ok(!existsSync(join(dirname(BIN), '.blockwebai-update')));
+	for (const id of [now, later]) await me.call('remove', id);
+	latest = newest = null;
+});
+
 test('a phone gets in with the code and may do less', async (t) => {
 	const own = Object.values(networkInterfaces()).flat().find((card) => card.family === 'IPv4' && !card.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(card.address));
 	if (!own) return t.skip('this computer has no address in a private network');
@@ -677,7 +719,7 @@ test('a phone gets in with the code and may do less', async (t) => {
 	const phone = await Client.enter(there, '/api/pair', { code, name: 'Telefon' });
 	await assert.rejects(Client.enter(there, '/api/pair', { code, name: 'ikinci' }));
 	assert.deepEqual([phone.device.local, phone.device.type], [false, false]);
-	for (const act of ['openFolder', 'chooseFolder', 'save', 'signIn', 'expert', 'startAi', 'network', 'pairing', 'devices', 'allow', 'forget', 'quit']) await assert.rejects(phone.call(act, phone.device.id, { type: true }), /on the computer itself/, act);
+	for (const act of ['lookForUpdate', 'getUpdate', 'noUpdate', 'openFolder', 'chooseFolder', 'save', 'signIn', 'expert', 'startAi', 'network', 'pairing', 'devices', 'allow', 'forget', 'quit']) await assert.rejects(phone.call(act, phone.device.id, { type: true }), /on the computer itself/, act);
 	await assert.rejects(phone.call('terminalInput', 'old-desk-1.A', 'x'), /can.t type/);
 	assert.ok((await phone.call('state')).jobs.length > 1);
 	assert.equal((await phone.get('/api/model/old-desk-1.A')).status, 200);

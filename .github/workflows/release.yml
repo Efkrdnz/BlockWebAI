@@ -1,0 +1,119 @@
+# Puts a new version out: everybody who has BlockWebAI sees the update button within a few hours, or when they open it.
+# Only when the owner presses the button: Actions > release > Run workflow.
+name: release
+on:
+  workflow_dispatch:
+    inputs:
+      news:
+        description: What is new, in a few words (may stay empty)
+        default: ''
+      version:
+        description: Its number, such as 1.0.0 (empty for the next one)
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+
+jobs:
+  number:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.number.outputs.version }}
+      last: ${{ steps.number.outputs.last }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: number
+        env:
+          WISH: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/number.mjs "$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '[.[] | select(.draft | not) | .tag_name] | join(" ")')" "$WISH" >> "$GITHUB_OUTPUT"
+
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --locked && cargo build --locked
+      - run: npm test
+
+  packages:
+    needs: number
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: ${{ needs.number.outputs.version }}
+
+  # What people have now has to be able to become this.
+  update:
+    needs: [number, packages]
+    if: needs.number.outputs.last != ''
+    strategy:
+      matrix:
+        include:
+          - { system: macos-latest, name: mac }
+          - { system: windows-latest, name: windows }
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: curl -fsSL --create-dirs -o old/old.zip "https://github.com/$GITHUB_REPOSITORY/releases/download/$LAST/BlockWebAI-${{ matrix.name }}.zip"
+        env:
+          LAST: ${{ needs.number.outputs.last }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlockWebAI-${{ matrix.name }}-${{ needs.number.outputs.version }}
+          path: new
+      - run: node tests/update.mjs old/old.zip new/BlockWebAI-${{ matrix.name }}.zip "$VERSION"
+        env:
+          VERSION: ${{ needs.number.outputs.version }}
+
+  publish:
+    needs: [number, tests, packages, update]
+    # A first release has no older one to come from.
+    if: ${{ !cancelled() && github.ref == 'refs/heads/main' && needs.tests.result == 'success' && needs.packages.result == 'success' && (needs.update.result == 'success' || needs.update.result == 'skipped') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: BlockWebAI-*
+          merge-multiple: true
+          path: out
+      - run: node tools/release.mjs out "$VERSION"
+        env:
+          NEWS: ${{ inputs.news }}
+          VERSION: ${{ needs.number.outputs.version }}
+      - run: gh release create "v$VERSION" out/* --target "$GITHUB_SHA" --latest --title "BlockWebAI $VERSION" --notes "$NEWS"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NEWS: ${{ inputs.news }}
+          VERSION: ${{ needs.number.outputs.version }}

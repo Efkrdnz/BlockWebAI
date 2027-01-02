@@ -35,6 +35,8 @@ textarea { width: 100%; resize: vertical; }
 
 /* ---- top */
 .top { display: flex; align-items: center; gap: 6px; padding: 12px 28px; }
+.top .update { background: var(--tape); border-color: var(--tape); color: var(--ink); font-weight: 700; }
+.top .state { display: flex; align-items: center; gap: 9px; padding: 0 8px; }
 .top .brand { font-weight: 750; font-stretch: 118%; font-size: 17px; margin-right: auto; }
 
 /* ---- all models */

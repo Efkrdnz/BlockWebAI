@@ -11,14 +11,14 @@ Claude Code, for a second look ───────► the line of models,  ├
                                         pairing              └─ one more for each model being made
 ```
 
-- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` and `codex.rs` the conversation with the AI, `design.rs` the designs it draws first, `craft.rs` what it is told about modelling, `plain.rs` items without another mod, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `film.rs` the video of how a model is built, `mp4.rs` the file it becomes, `mac.rs` what is different on a Mac.
+- `src/`: the program. `app.rs` what the page can ask for, `run.rs` how a picture becomes a model, `claude.rs` and `codex.rs` the conversation with the AI, `design.rs` the designs it draws first, `craft.rs` what it is told about modelling, `plain.rs` items without another mod, `session.rs` one model with its Blockbench, `mcp.rs` the line to the AI, `script.rs` and `helpers.js` where the AI calculates, `keep.rs` the way into the mod, `web.rs` doors and checks, `ai.rs` the terminal of the expert view, `door.rs` the engine's access to files, `devices.rs` who may come in, `store.rs` the models on disk, `film.rs` the video of how a model is built, `mp4.rs` the file it becomes, `mac.rs` what is different on a Mac, `update.rs` how it becomes a newer version.
 - `frame/`: what goes into the Blockbench page. `boot.js` gives every session its own settings and data, `agent.js` is the program's hand in it, `look.js` draws the model (clay and glow), `skin.js` gives every face its place in one fine texture and cuts outlines, `paint.js` and `brush.js` ask the AI's painter for every pixel, `glow.js` shows what shines, `motion.js` shows motion, `engine.ts` is the engine of Blockbench-MCP. `film/` is the same page when it films.
 - `ui/`: the interface, plain JavaScript without a framework.
 - `ui/motion.js` and `ui/studio/`: the animation studio, see below. `src/studio.rs` is the program's side of it.
 - `kit/`: the weapon kit in Python, with the renderers for the game in `kit/game`. `py/` what it needs to run in the page, `src/kit.rs` and `frame/kit.js` the way there.
 - `craft/`: how a good model is made, one short page for each stage. Replaceable: a file of the same name in the folder `craft` beside the models wins.
 - `lang/`: every text that a person reads, one file per language.
-- `tools/build.mjs`: builds the web version of Blockbench and the engine from source into `dist/`. `build.rs` puts that into the program. `tools/mac.mjs` packs the Mac app.
+- `tools/build.mjs`: builds the web version of Blockbench and the engine from source into `dist/`. `build.rs` puts that into the program. `tools/mac.mjs` packs the Mac app. `tools/number.mjs` and `tools/release.mjs` number and describe a release.
 
 ## From picture to model
 
@@ -93,12 +93,19 @@ Without another mod a creature is drawn by `kit/game/neoforge-1.21.1/AnimatedMob
 
 **On a Mac the app is only a starter.** Each double click starts a small process that hands over to the running program and ends, so the second click opens the window again. Finder gives programs a short `PATH`, so the program asks the login shell where Claude Code and Codex are. Models are kept in the home folder: macOS guards Documents, and iCloud may move files out of it.
 
+**It updates itself, when told to.** At its start and every three hours the program reads `latest.json` of the newest release in this repository. A newer number shows a button and nothing else happens. After the press it downloads the zip next to itself, compares the SHA-256, lets the system check the signature on a Mac, and starts the new program once to hear its number. It then waits until no model is being made. The old program saves and closes everything, swaps the two files by name, starts the new one on the same port and looks on. If that doesn't answer within a minute, the old one goes back and opens again. The old file is deleted when a page has reached the new program. Models, settings and sign-ins lie elsewhere and are not touched. `curl` and the unpacker are the system's own, so the program carries no network code of its own for this.
+
+**What a file of the release can prove.** The checksum lies in the same release as the zip, and both come over https from GitHub. That catches damaged, cut off and mixed up files. It doesn't help against somebody who can publish releases here: whoever has the owner's GitHub account can give everybody a program. Two-factor sign-in on that account is the protection.
+
+**The number of a version** is the one in `Cargo.toml`, for everything that is built by hand. A release gets the next one above that and above all releases, so it is always newer than what people have. Nobody has to edit a file for it.
+
 ## Security
 
 - By default the program listens only on `127.0.0.1`. With home network access on, private network addresses are added and nothing else.
 - Every request is checked for its host name and the page it came from. A foreign site can't get in, even if it points its name here.
 - The computer's own window comes in with a key that works once, other devices with a six digit code: three minutes, five tries, one device. Only hashes of the cookies are on disk.
 - Every AI has its own key, which opens only its own model. The engine reaches only the folder of that model, its pictures and, while saving, your mod.
+- Updates come from the releases of this repository only, after a press of the button on this computer. Phones can't start one.
 - The AI's program is started unchanged with the user's own sign-in, and gets no tools of its own while it builds: no shell, no files, no web. In the expert view it opens in its own terminal.
 
 ## Measurements

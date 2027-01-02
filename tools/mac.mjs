@@ -11,7 +11,7 @@ const [out, ...programs] = process.argv.slice(2);
 const run = (...words) => execFileSync(words[0], words.slice(1), { stdio: 'inherit' });
 const app = join(out, 'BlockWebAI.app');
 const inside = join(app, 'Contents');
-const version = /^version = "(.+)"/m.exec(readFileSync(join(root, 'Cargo.toml'), 'utf8'))[1];
+const version = process.env.BLOCKWEBAI_VERSION || /^version = "(.+)"/m.exec(readFileSync(join(root, 'Cargo.toml'), 'utf8'))[1];
 
 rmSync(app, { recursive: true, force: true });
 for (const folder of ['MacOS', 'Resources']) mkdirSync(join(inside, folder), { recursive: true });

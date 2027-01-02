@@ -1,0 +1,113 @@
+# Builds two versions and lets the older one update itself to the newer one, on real Macs and a real Windows.
+# When somebody presses the button (Actions > update > Run workflow), and for the branch where updating is worked on.
+name: update
+on:
+  workflow_dispatch:
+  push:
+    branches: [updates]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: update-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-old:
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: 0.0.1
+      only: windows
+  windows-new:
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: 0.0.2
+      only: windows
+  windows:
+    needs: [windows-old, windows-new]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlockWebAI-windows-0.0.1
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlockWebAI-windows-0.0.2
+          path: new
+      - run: node tests/update.mjs old/BlockWebAI-windows.zip new/BlockWebAI-windows.zip 0.0.2
+      - name: As a person would
+        if: ${{ !cancelled() }}
+        run: node tests/update-seen.mjs old/BlockWebAI-windows.zip new/BlockWebAI-windows.zip 0.0.2 seen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seen-${{ matrix.system }}
+          path: seen
+          retention-days: 7
+
+  mac-old:
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: 0.0.1
+      only: mac
+  mac-new:
+    uses: ./.github/workflows/packages.yml
+    with:
+      version: 0.0.2
+      only: mac
+  mac:
+    needs: [mac-old, mac-new]
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlockWebAI-mac-0.0.1
+          path: old
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlockWebAI-mac-0.0.2
+          path: new
+      - run: node tests/update.mjs old/BlockWebAI-mac.zip new/BlockWebAI-mac.zip 0.0.2
+      - name: As a person would
+        if: ${{ !cancelled() }}
+        run: node tests/update-seen.mjs old/BlockWebAI-mac.zip new/BlockWebAI-mac.zip 0.0.2 seen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seen-${{ matrix.system }}
+          path: seen
+          retention-days: 7

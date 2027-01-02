@@ -1,0 +1,73 @@
+# Builds BlockWebAI.exe and opens it on a real Windows, with Chrome and with Edge, and makes a build video with each.
+# When somebody presses the button (Actions > windows > Run workflow), and for the branch where the video is worked on.
+name: windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [video, video-2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - run: npm run build
+      - run: sudo apt-get update -q && sudo apt-get install -yq mingw-w64
+      - run: rustup toolchain install stable --profile minimal --target x86_64-pc-windows-gnu && rustup default stable
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release --locked --target x86_64-pc-windows-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlockWebAI-windows
+          path: target/x86_64-pc-windows-gnu/release/blockwebai.exe
+          retention-days: 7
+
+  open:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [windows-latest, windows-2022]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - uses: actions/download-artifact@v4
+        with:
+          name: BlockWebAI-windows
+          path: in
+      - name: As a person would
+        run: node tests/windows.mjs in/blockwebai.exe seen
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seen-${{ matrix.system }}
+          path: seen
+          retention-days: 7

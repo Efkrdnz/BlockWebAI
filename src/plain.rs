@@ -439,7 +439,8 @@ pub fn convert(model: &Value, mob: bool) -> Answer<Weapon> {
         let size = [0, 1, 2].map(|i| if held["mirror"][i] == true { -size[i] } else { size[i] });
         display.insert(place.clone(), json!({ "rotation": nums(&point(&held["rotation"], 0.0), 4), "translation": nums(&point(&held["translation"], 0.0), 4), "scale": nums(&size, 4) }));
     }
-    let Value::Object(data) = json!({ "format": 1, "translucent": misty, "texture": [image.width(), image.height()], "timeline": paint.timeline, "display": display, "sprites": sprites, "bones": written, "animations": animations }) else { unreachable!() };
+    let Value::Object(mut data) = json!({ "format": 1, "translucent": misty, "texture": [image.width(), image.height()], "timeline": paint.timeline, "display": display, "sprites": sprites, "bones": written, "animations": animations }) else { unreachable!() };
+    if let Some(held) = kit::stance(model).and_then(|held| numbered(held, &numbers)) { data.insert("stance".into(), held); }
     Ok(Weapon { data, texture: texture.into_inner(), notes })
 }
 /// The clips of a creature by what it does when the game plays them. The studio names them so, and others mostly do as well.
@@ -460,6 +461,21 @@ fn movements(clips: &[Value], old: bool, bones: &HashMap<String, i64>) -> (Vec<b
         }).collect()); }
     }
     (played, Value::Object(all))
+}
+/// The hold and the cuts name their bones; the game knows numbers. Nothing at all if one of the bones is gone.
+fn numbered(mut held: Value, numbers: &HashMap<String, i64>) -> Option<Value> {
+    fn set(bone: &mut Value, numbers: &HashMap<String, i64>) -> Option<()> {
+        if let Some(name) = bone.as_str() { *bone = (*numbers.get(name)?).into() }
+        Some(())
+    }
+    for thing in ["blade", "sheath"] { set(held.get_mut(thing)?, numbers)? }
+    for kind in ["eyes", "body"] {
+        for clip in held.get_mut(kind)?.as_object_mut()?.values_mut() {
+            for bone in clip["still"].as_array_mut()? { set(bone, numbers)? }
+            for what in ["tracks", "frames"] { for one in clip[what].as_array_mut()? { set(&mut one["bone"], numbers)? } }
+        }
+    }
+    Some(held)
 }
 fn clip(clip: &Value, loops: bool, old: bool, bones: &HashMap<String, i64>) -> Value {
     let animators = || clip["animators"].as_object().into_iter().flatten().filter(|(_, one)| one["type"] != "effect");
@@ -722,6 +738,14 @@ mod tests {
     /// Where the corner is that shows this pixel's outer corner.
     fn shows(face: &(Vec<Vec<f64>>, Vec<Vec<f64>>, Vec<i64>), at: [f64; 2]) -> Vec<f64> {
         face.0[face.1.iter().position(|uv| *uv == at).unwrap()].clone()
+    }
+    #[test]
+    fn the_cuts_find_their_bones_again_or_stay_away() {
+        let clip = || json!({ "still": ["jaw"], "tracks": [{ "bone": "jaw", "channel": 0 }], "frames": [{ "bone": -1 }] });
+        let held = json!({ "blade": -1, "sheath": -2, "eyes": { "combo_1": clip() }, "body": { "combo_1": clip() } });
+        let done = numbered(held.clone(), &HashMap::from([("hull".to_string(), 0), ("jaw".to_string(), 3)])).unwrap();
+        assert_eq!((&done["eyes"]["combo_1"]["still"][0], &done["body"]["combo_1"]["tracks"][0]["bone"], &done["body"]["combo_1"]["frames"][0]["bone"]), (&json!(3), &json!(3), &json!(-1)));
+        assert!(numbered(held, &HashMap::from([("hull".to_string(), 0)])).is_none());
     }
     #[test]
     fn every_corner_and_its_paint() {

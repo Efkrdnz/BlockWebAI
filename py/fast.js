@@ -153,3 +153,43 @@ export const faces = with_(['f32', 'f32', 'f32', 'f64', 'f64', 'f64', 'f64', 'f6
 	};
 	for (let i = 0; i < area.length; i++) late[i] = face(i);
 });
+
+/** Four-cornered faces as the game draws them, in perspective and cut at the near plane. Row: x y z u v. */
+export const fill = with_(['f32', 'f64', 'f64', 'f64', 'f64', 'f64', 'u8', 0, 0, 0], (img, zb, P, UV, N, S, tex, focus, glow, blend) => {
+	const [H, W] = zb.shape, [th, tw] = tex.shape, near = 0.8, X = new Float64Array(60), Y = new Float64Array(60), bias = glow ? 1 - 1e-5 : 1;
+	for (let f = 0; f < N.length; f++) {
+		let n = 0;
+		for (let c = 0; c < 4; c++) {
+			const d = (c + 1) % 4, a = f * 12 + c * 3, b = f * 12 + d * 3, s = f * 8 + c * 2, t = f * 8 + d * 2, ia = P[a + 2] < -near, ib = P[b + 2] < -near;
+			if (ia) X.set([P[a], P[a + 1], P[a + 2], UV[s], UV[s + 1]], 5 * n++);
+			if (ia !== ib) {
+				const k = (-near - P[a + 2]) / (P[b + 2] - P[a + 2]);
+				X.set([P[a] + (P[b] - P[a]) * k, P[a + 1] + (P[b + 1] - P[a + 1]) * k, -near, UV[s] + (UV[t] - UV[s]) * k, UV[s + 1] + (UV[t + 1] - UV[s + 1]) * k], 5 * n++);
+			}
+		}
+		if (n < 3) continue;
+		for (let i = 0; i < n; i++) {
+			const o = i * 5, iz = -1 / X[o + 2];
+			Y[o] = W / 2 + X[o] * iz * focus; Y[o + 1] = H / 2 - X[o + 1] * iz * focus; Y[o + 2] = iz; Y[o + 3] = X[o + 3] * iz; Y[o + 4] = X[o + 4] * iz;
+		}
+		const light = glow ? 1 : N[f], su = S[f * 2], sv = S[f * 2 + 1];
+		for (let i = 1; i < n - 1; i++) {
+			const b = i * 5, c = b + 5, ax = Y[0], ay = Y[1], bx = Y[b], by = Y[b + 1], cx = Y[c], cy = Y[c + 1], area = (bx - ax) * (cy - ay) - (cx - ax) * (by - ay);
+			if (Math.abs(area) < 1e-9) continue;
+			const x0 = Math.max(0, Math.floor(Math.min(ax, bx, cx) - 0.5)), x1 = Math.min(W - 1, Math.ceil(Math.max(ax, bx, cx) - 0.5)), y0 = Math.max(0, Math.floor(Math.min(ay, by, cy) - 0.5)), y1 = Math.min(H - 1, Math.ceil(Math.max(ay, by, cy) - 0.5));
+			for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+				const px = x + 0.5, py = y + 0.5, u = ((bx - px) * (cy - py) - (cx - px) * (by - py)) / area, v = ((cx - px) * (ay - py) - (ax - px) * (cy - py)) / area, w = 1 - u - v;
+				if (u < 0 || v < 0 || w < 0) continue;
+				const at = y * W + x, iz = u * Y[2] + v * Y[b + 2] + w * Y[c + 2];
+				if (iz < zb[at] * bias) continue;
+				const tu = Math.trunc((u * Y[3] + v * Y[b + 3] + w * Y[c + 3]) / iz + su), tv = Math.trunc((u * Y[4] + v * Y[b + 4] + w * Y[c + 4]) / iz + sv);
+				if (tu < 0 || tv < 0 || tu >= tw || tv >= th) continue;
+				const q = (tv * tw + tu) * 4, al = tex[q + 3];
+				if (al === 0 || (al < 26 && !glow)) continue;
+				const k = glow || blend ? al / 255 : 1;
+				for (let e = 0; e < 3; e++) img[at * 3 + e] = img[at * 3 + e] * (1 - k) + tex[q + e] * light * k;
+				if (!glow) zb[at] = iz;
+			}
+		}
+	}
+});

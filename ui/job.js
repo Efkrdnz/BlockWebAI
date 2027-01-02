@@ -3,6 +3,7 @@ import { clayOf, current, isDone, pictureOf, spins, STEPS, swaying, draw, words 
 import { ask, h, narrow, quietly, show, toast } from './dom.js';
 import { Expert } from './expert.js';
 import { filmed } from './film.js';
+import { Hand } from './hand.js';
 import { fixesOf, Popover, say } from './fix.js';
 import { date, said, t } from './lang.js';
 import { open, View } from './model.js';
@@ -21,12 +22,12 @@ const press = (name, act, more = '') => h(`button${more}`, { onclick: () => {
 } }, t(name));
 
 /** What has joints that move. Weapons made with the kit have their movements from there, blocks and armour move with the world or their wearer. */
-const moves = (job, model) => !job.made.still && !['block', 'armor'].includes(job.made.kind) && (model?.bones.length ?? 0) > 1;
+const moves = (job, model) => !job.made.still && !model?.stance && !['block', 'armor'].includes(job.made.kind) && (model?.bones.length ?? 0) > 1;
 
 export class JobPage {
 	/** @param {string} id @param {{ home(): void, open(id: string): void, state(): any }} app */
 	constructor(id, app) {
-		Object.assign(this, { id, app, fixes: fixesOf(id), beside: false, expert: null });
+		Object.assign(this, { id, app, fixes: fixesOf(id), beside: false, held: false, handy: false, looks: false, expert: null });
 		this.name = h('input.name-edit', { 'aria-label': t('job.name'), title: t('job.rename'), spellcheck: false, maxLength: 60, onchange: () => quietly(ask('rename', id, this.name.value)), onkeydown: (e) => e.key === 'Enter' && this.name.blur() });
 		this.modes = h('span.modes');
 		this.scene = h('.scene');
@@ -60,8 +61,8 @@ export class JobPage {
 		const [first] = job.refs;
 		this.comparing = job.compare && job.state === 'done' && job.compare.map((n) => job.versions.find((one) => one.n === n)).every(Boolean);
 		const expert = !!this.expert;
-		show(this.modes, [!!version && !!first && !this.comparing && !expert, this.beside, state.settings.expert && line.device.local, expert], () => [
-			version && first && !this.comparing && !expert ? h('.seg', { role: 'group', 'aria-label': t('job.show') }, [false, true].map((beside) => h('button', { ...pressed(this.beside === beside), onclick: () => ((this.beside = beside), this.#unpick(), this.render(this.job, this.state)) }, t(!beside ? 'job.model' : first.kind === 'design' ? 'job.pairDesign' : 'job.pair')))) : null,
+		show(this.modes, [!!version && !!first && !this.comparing && !expert, this.beside, this.held, this.handy, state.settings.expert && line.device.local, expert], () => [
+			version && (first || this.handy) && !this.comparing && !expert ? h('.seg', { role: 'group', 'aria-label': t('job.show') }, [[false, false, 'job.model'], first && [true, false, first.kind === 'design' ? 'job.pairDesign' : 'job.pair'], this.handy && [false, true, 'job.held']].filter(Boolean).map(([beside, held, name]) => h('button', { ...pressed(this.beside === beside && this.held === held), onclick: () => (Object.assign(this, { beside, held }), this.#unpick(), this.render(this.job, this.state)) }, t(name)))) : null,
 			(state.settings.expert || expert) && line.device.local ? h('button', { ...pressed(expert), onclick: () => this.#toggleExpert() }, t(expert ? 'expert.close' : 'expert.open')) : null,
 		]);
 		this.expert?.render(job, state);
@@ -99,17 +100,31 @@ export class JobPage {
 			// Read off the picture they have no bones yet, and then the model knows its parts better.
 			if (parts.some(({ bones }) => bones.length)) model.join(parts.filter(({ bones }) => bones.length));
 			view.model = model;
+			const [handy, looks] = [!!model.stance, !!model.stance?.eyes.inspect];
+			if ((this.handy !== handy || this.looks !== looks) && !this.comparing) {
+				Object.assign(this, { handy, looks });
+				if (!this.handy && this.held) this.held = false;
+				return void this.render(this.job, this.state), view.show(model, { clay: clayOf(version), ...(fresh ? FRONT : {}) }), view.play(!still.matches);
+			}
 			view.show(model, { clay: clayOf(version), ...(fresh ? FRONT : {}) });
 			view.play(!still.matches);
 			this.#aside();
 		}, () => toast(t('job.noLoad'), true));
 		view.wanted = version.url;
 	}
+	/** As the player has it before the eyes. */
+	#inHand(version) {
+		const canvas = h('canvas.held', { tabIndex: 0, 'aria-label': t('job.strike') });
+		const view = new Hand(canvas);
+		this.views.push(view);
+		this.#load(view, version, true);
+		return canvas;
+	}
 	/** What stands there changes only when it has to: turning goes on while a newer version comes in. */
 	#scene(version, first) {
 		const { job } = this;
 		const small = narrow();
-		const kind = this.comparing ? `compare ${job.compare}` : !version ? `none ${first?.url} ${job.state === 'waiting'}` : this.beside && first ? 'beside' : 'model';
+		const kind = this.comparing ? `compare ${job.compare}` : !version ? `none ${first?.url} ${job.state === 'waiting'}` : this.held ? 'held' : this.beside && first ? 'beside' : 'model';
 		const fixable = this.#fixable();
 		if (this.shown !== kind) {
 			this.#clear();
@@ -120,14 +135,16 @@ export class JobPage {
 				const together = (one) => ({ onturn: (yaw, pitch) => { for (const view of this.views) if (view !== this.views[one]) Object.assign(view, { yaw, pitch }); } });
 				this.scene.replaceChildren(h('.pair', h('figure', h('figcaption', t('job.before')), this.#view(before, together(0))), h('figure', h('figcaption', t('job.after')), this.#view(after, together(1)))));
 			} else if (!version) this.scene.replaceChildren(first ? this.#picture(first, '.alone') : h('p.dim-text.alone', job.brief || job.name));
+			else if (this.held) this.scene.replaceChildren(this.#inHand(version));
 			else if (this.beside && first) this.scene.replaceChildren(h('.pair', h('figure', h('figcaption', t(first.kind === 'design' ? 'job.design' : 'job.yourPicture')), this.#picture(first)), h('figure', h('figcaption', t('job.theModel')), this.#view(version))));
 			else this.scene.replaceChildren(this.#view(version, { onturn: () => { this.touched = true; if (this.pop) this.#unpick(); }, onpick: (part, at) => this.#pick(part, at) }));
 		} else if (version && !this.comparing && this.views[0].wanted !== version.url) {
 			this.#unpick();
 			this.#load(this.views[0], version);
 		}
-		const under = !version ? '' : job.state === 'fixing' ? 'job.restStays' : this.comparing ? 'job.turnBoth' : this.beside || !fixable ? 'job.turn' : small ? 'job.turnTap' : 'job.turnClick';
-		show(this.under, [under], () => (under ? t(under) : null));
+		const under = !version ? '' : job.state === 'fixing' ? 'job.restStays' : this.comparing ? 'job.turnBoth' : this.held ? (small ? 'job.strikeTap' : 'job.strike') : this.beside || !fixable ? 'job.turn' : small ? 'job.turnTap' : 'job.turnClick';
+		const looks = this.held && !this.comparing && this.looks;
+		show(this.under, [under, looks], () => (under ? [t(under), looks ? [' ', h('button.bare', { onclick: () => this.views[0].inspect() }, t('job.inspect'))] : null] : null));
 	}
 	#swing() {
 		const [view] = this.views;
@@ -137,7 +154,7 @@ export class JobPage {
 
 	// ---- picking a part and what should change
 
-	#fixable = () => ['done', 'asking'].includes(this.job.state) && !this.comparing && !this.beside && !this.expert && !!current(this.job);
+	#fixable = () => ['done', 'asking'].includes(this.job.state) && !this.comparing && !this.beside && !this.held && !this.expert && !!current(this.job);
 	#pick(part, at) {
 		this.pop?.dispose();
 		this.pop = null;

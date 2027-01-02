@@ -152,14 +152,31 @@ export function compose(body, clip, { fps = 60 } = {}) {
 			for (let d = 0; d < 3; d++) { const f = through(keys.map((k) => k.t), keys.map((k) => k.turn[d])); for (let j = 0; j <= count; j++) if (inside(j)) all[index(j)].rot[i * 3 + d] += f(j / fps); }
 		}
 		// 3. The limb itself: whatever the trunk does, the gripped point stays on the line.
+		// Found twice: an arm that is nearly straight can bend two ways and would flicker between them. So the first round only tells
+		// what has to be put right, that is made smooth over time, and the second round starts from there and hardly has to move.
 		let frame, off = 0;
+		const turnsIn = (i) => [0, 1, 2].map((d) => i * 3 + d), slots = limb.flatMap(turnsIn), round = [], needed = [];
 		for (let j = 0; j <= count; j++) {
-			if (!inside(j) || (beat.loops && j === count)) continue;
-			const now = all[index(j)], like = copyPose(now), t = j / fps, hold = beat.hold(t), pose = copyPose(now), near = copyPose(now), angles = curve.angles(beat.at(t));
-			for (const i of limb) for (let d = 0; d < 3; d++) near.rot[i * 3 + d] = pose.rot[i * 3 + d] = like.rot[i * 3 + d] + angles[chain.indexOf(i) * 3 + d] - origin.rot[i * 3 + d];
-			reachFor(body, pose, limb, [{ bone: stroke.bone, grip, to: target(t) }], near, { steps: 16, ease: 0.014 });
+			if (!inside(j) || (beat.loops && j === count)) { round.push(null); needed.push(null); continue; }
+			const now = all[index(j)], near = copyPose(now), angles = curve.angles(beat.at(j / fps));
+			for (const i of limb) turnsIn(i).forEach((k, d) => (near.rot[k] = now.rot[k] + angles[chain.indexOf(i) * 3 + d] - origin.rot[k]));
+			const pose = copyPose(near);
+			if (needed[j - 1]) slots.forEach((k, c) => (pose.rot[k] += needed[j - 1][c] * 0.92));
+			reachFor(body, pose, limb, [{ bone: stroke.bone, grip, to: target(j / fps) }], near, { steps: 16, ease: 0.014 });
+			round.push({ now, near }); needed.push(slots.map((k) => pose.rot[k] - near.rot[k]));
+		}
+		const wide = Math.max(1, 0.05 * fps), calm = (j, c) => {
+			let sum = 0, all = 0;
+			for (let n = -Math.ceil(wide * 2.5); n <= wide * 2.5; n++) { const one = needed[beat.loops ? (j + n + count) % count : j + n]; if (one) { const g = Math.exp(-n * n / (2 * wide * wide)); sum += g * one[c]; all += g; } }
+			return sum / all;
+		};
+		for (let j = 0; j <= count; j++) {
+			if (!round[j]) continue;
+			const { now, near } = round[j], t = j / fps, hold = beat.hold(t), pose = copyPose(near);
+			slots.forEach((k, c) => (near.rot[k] = pose.rot[k] = near.rot[k] + calm(j, c)));
+			reachFor(body, pose, limb, [{ bone: stroke.bone, grip, to: target(t) }], near, { steps: 16, ease: 0.05 });
 			if (hold > 0.999) off = Math.max(off, grip.clone().applyMatrix4((frame = place(body, pose, frame))[stroke.bone].m).distanceTo(target(t)));
-			for (const i of limb) for (let d = 0; d < 3; d++) now.rot[i * 3 + d] = like.rot[i * 3 + d] + (pose.rot[i * 3 + d] - like.rot[i * 3 + d]) * hold;
+			for (const k of slots) now.rot[k] += (pose.rot[k] - now.rot[k]) * hold;
 		}
 		if (stroke.back === false && !loop) for (let j = first + count + 1; j < frames; j++) for (const i of chain) all[j].rot.set(all[first + count].rot.slice(i * 3, i * 3 + 3), i * 3);
 		report.push({ stroke, off, short: curve.short, real: curve.real, of: length(stroke.way), hit: beat.hit === null ? null : stroke.start + beat.hit, chain });

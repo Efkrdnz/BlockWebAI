@@ -14,3 +14,5 @@ def faces(color, depth, sheet, O, A, B, N, area, box, cam, tri, lo, hi, rgb, lit
     if c is not color: color[...] = c
     if d is not depth: depth[...] = d
     late[:] = l > 0
+def fill(img, zb, P, UV, N, S, tex, focus, glow, blend):
+    if len(P): js.fill(img, zb, *(_f(x) for x in (P, UV, N, S)), np.ascontiguousarray(tex, np.uint8), float(focus), bool(glow), bool(blend))

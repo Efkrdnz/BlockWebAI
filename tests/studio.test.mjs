@@ -86,7 +86,12 @@ test('ready-made movements fit two legs and four, and no foot goes through the f
 		const back = clipOf(body, animationOf(body, made, { name: HEADINGS[heading], loop: clip.loop, id: () => `k${n++}` }));
 		const off = (other, most) => made.frames.forEach((pose, j) => pose.rot.forEach((angle, c) => assert.ok(Math.abs(angle - other.frames[j].rot[c]) < most, `${heading} ${j} ${c}`)));
 		off(back, 0.35);
-		off(work(body, { ...fresh(heading), ...unpack(body, JSON.parse(JSON.stringify(pack(body, clip)))) }, {}), 3);
+		// The notes round a little, and an arm that is nearly straight answers that with more than a little. What counts is where the parts are.
+		const again = work(body, { ...fresh(heading), ...unpack(body, JSON.parse(JSON.stringify(pack(body, clip)))) }, {});
+		const apart = made.frames.flatMap((pose, j) => { const b = place(body, again.frames[j]); return place(body, pose).map(({ p }, i) => p.distanceTo(b[i].p) / body.size); });
+		assert.ok(Math.max(...apart) < 0.15 && apart.reduce((a, b) => a + b) / apart.length < 0.005, `${heading} ${Math.max(...apart)}`);
+		// Nothing flickers: from one picture to the next no joint changes its speed by much.
+		for (let j = 2; j < made.frames.length; j++) body.bones.forEach((bone, i) => bone.role !== 'loose' && [0, 1, 2].forEach((d) => { const [x, y, z] = [j, j - 1, j - 2].map((q) => made.frames[q].rot[i * 3 + d]); assert.ok(Math.abs(x - 2 * y + z) < 15, `${heading} ${j} ${bone.name} ${x - 2 * y + z}`); }));
 	}
 });
 test('a walk says how far it goes, and a changed copy of a movement is told from the one that was drawn', () => {

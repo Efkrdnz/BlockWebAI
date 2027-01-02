@@ -39,6 +39,12 @@ pub fn recipe(content: &str) -> Option<BTreeMap<String, String>> {
     let kept: Value = serde_json::from_str(model["weapon_kit"].as_str()?).ok()?;
     (kept["form"] == form(&model)).then(|| serde_json::from_value(kept["files"].clone()).ok()).flatten().filter(|files: &BTreeMap<String, String>| files.contains_key("weapon.py"))
 }
+/// How it is held and the cuts of the left click, as the kit made them, bones by name. They fit as long as the bones are there,
+/// also after somebody has painted or moved pieces by hand.
+pub fn stance(model: &Value) -> Option<Value> {
+    let kept: Value = serde_json::from_str(model["weapon_kit"].as_str()?).ok()?;
+    serde_json::from_str(kept["stance"].as_str()?).ok()
+}
 /// What a person could change: pieces, bones, paint and movement, not which of them is unfolded or chosen.
 fn form(model: &Value) -> String {
     fn plain(value: &Value) -> Value {
@@ -57,7 +63,7 @@ fn form(model: &Value) -> String {
     hash(json!([plain(&model["elements"]), plain(&model["groups"]), plain(&model["outliner"]), clips, model["display"], paint]).to_string())
 }
 
-const FILES: [&str; 2] = ["sketch.py", "weapon.py"];
+const FILES: [&str; 3] = ["sketch.py", "weapon.py", "attacks.py"];
 
 impl Session {
     /// The weapon's name in the kit, and of its folder there.
@@ -105,12 +111,12 @@ impl Session {
         Ok(done)
     }
     /// What was built takes its place in Blockbench, with the files it was built from inside.
-    async fn take_in(&self, content: &str, label: &str) -> Answer<()> {
+    async fn take_in(&self, content: &str, stance: Option<&str>, label: &str) -> Answer<()> {
         self.load(content).await?;
         let now = self.act("compile", json!([])).await?;
         let model: Value = serde_json::from_str(now["content"].as_str().unwrap_or("")).map_err(|error| error.to_string())?;
         let files = self.files.lock().unwrap().clone();
-        self.act("recipe", json!([json!({ "files": files, "form": form(&model) }).to_string()])).await?;
+        self.act("recipe", json!([json!({ "files": files, "form": form(&model), "stance": stance }).to_string()])).await?;
         self.soil("ai", if label.is_empty() { "@step.bb_build" } else { label });
         Ok(())
     }
@@ -145,7 +151,7 @@ impl Session {
             let built = async {
                 let done = self.python("", true, false).await?;
                 if done["ok"] != true { return Err(format!("{}\nThe file is kept. Mend it with change; Blockbench still shows the one before.", done["said"].as_str().unwrap_or("").trim())) }
-                self.take_in(done["model"].as_str().unwrap_or(""), &label).await?;
+                self.take_in(done["model"].as_str().unwrap_or(""), None, &label).await?;
                 Ok(done["said"].as_str().unwrap_or("").trim().to_string())
             }.await;
             self.busy_with("", "");
@@ -177,6 +183,10 @@ impl Session {
             if let Some(ideas) = done["ideas"].as_array() {
                 let names: Vec<String> = ideas.iter().filter_map(Value::as_str).map(str::to_string).collect();
                 content.push(words(self.judged(&names, &png.unwrap_or_default()).await?));
+            }
+            if command == "attacks" {
+                let page = self.kit_page_once("pages/5-attacks.md");
+                if !page.is_empty() { content.push(words(page.trim())) }
             }
             if content.is_empty() { content.push(words("Done.")) }
             Ok(json!({ "content": content }))
@@ -211,10 +221,11 @@ impl Session {
             let done = self.python("", false, true).await?;
             let said = done["said"].as_str().unwrap_or("").trim().to_string();
             if done["ok"] != true { return Err(said) }
-            self.take_in(done["model"].as_str().unwrap_or(""), "@step.bb_display").await?;
+            self.take_in(done["model"].as_str().unwrap_or(""), done["stance"].as_str(), "@step.bb_display").await?;
             let pictures: Vec<Value> = done["pictures"].as_array().into_iter().flatten().filter_map(|url| crate::session::shown_url(url.as_str()?)).collect();
             *self.in_game.lock().unwrap() = pictures.first().cloned();
-            *self.finished_with.lock().unwrap() = files;
+            // The first time the numbers of the cuts were added.
+            *self.finished_with.lock().unwrap() = hash(json!(*self.files.lock().unwrap()).to_string());
             Ok([words(said)].into_iter().chain(pictures).collect())
         }.await;
         self.busy_with("", "");
@@ -244,7 +255,7 @@ pub fn own() -> Vec<Value> {
     vec![
         json!({
             "name": "desk_file", "title": "Write the weapon's file", "annotations": { "title": "Write the weapon's file", "readOnlyHint": false, "openWorldHint": false },
-            "description": "sketch.py or weapon.py. text writes it whole, change replaces pieces that stand in it exactly once, with neither you get it to read. weapon.py is built at once and appears in Blockbench; a mistake comes back with its line. run: a command of desk_kit to do right after.",
+            "description": "sketch.py, weapon.py or attacks.py. text writes it whole, change replaces pieces that stand in it exactly once, with neither you get it to read. weapon.py is built at once and appears in Blockbench; a mistake comes back with its line. run: a command of desk_kit to do right after.",
             "inputSchema": { "type": "object", "required": ["file"], "additionalProperties": false, "properties": {
                 "file": { "type": "string", "enum": FILES },
                 "text": { "type": "string" },
@@ -255,7 +266,7 @@ pub fn own() -> Vec<Value> {
         }),
         json!({
             "name": "desk_kit", "title": "Run the weapon kit", "annotations": { "title": "Run the weapon kit", "readOnlyHint": false, "openWorldHint": false },
-            "description": "A command of the kit as the pages write it, without `python wk.py`: new NAME --kind sword | sketch NAME | take NAME idea | look NAME [--clay] [--zoom U0 U1] [--views front,back,side,angle,under] [--tick N] [--nofx] | check NAME | hand NAME.",
+            "description": "A command of the kit as the pages write it, without `python wk.py`: new NAME --kind sword (dagger, katana, greatsword, axe, hammer, scythe, staff, spear, ...) | sketch NAME | take NAME idea | look NAME [--clay] [--zoom U0 U1] [--views front,back,side,angle,under] [--tick N] [--nofx] | check NAME | hand NAME | attacks NAME.",
             "inputSchema": { "type": "object", "required": ["run"], "additionalProperties": false, "properties": { "run": { "type": "string" } } },
         }),
     ]

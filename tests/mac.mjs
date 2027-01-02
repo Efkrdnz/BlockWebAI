@@ -84,12 +84,15 @@ await wait(1500);
 picture('4-finished');
 const model = await (await me.get(`/api/model/${ids[0]}`)).json().catch(() => null);
 say(model?.elements?.length >= 2, 'the model is saved', `${model?.elements?.length} cubes`);
+const cuts = JSON.parse(JSON.parse(model?.weapon_kit || '{}').stance ?? '{}').combo;
+say(cuts?.length === 3, 'it is held and strikes three times', `${cuts}`);
 
 await me.call('change', ids[0], [{ part: 'Blade', bones: ['blade'], wish: 'Blade (bones: blade): make it thicker', label: 'Blade: thicker' }]);
 say(await until(async () => (await now()).jobs.find((job) => job.id === ids[0]).compare, 90000), 'a change is made and stands beside the old one');
 const mod = join(homedir(), 'my mod');
 mkdirSync(mod, { recursive: true });
 writeFileSync(join(mod, 'build.gradle'), "plugins { id 'net.neoforged.moddev' version '2.0.1' }\nversion = '1.0'\n");
+writeFileSync(join(mod, 'gradle.properties'), 'minecraft_version=1.21.1\nmod_id=my_mod\n');
 const kept = await me.call('save', ids[1], { folder: mod }).catch((error) => ({ error: error.message }));
 say(kept.files?.length >= 3, 'the files for the game are in the mod', JSON.stringify(kept.files ?? kept));
 

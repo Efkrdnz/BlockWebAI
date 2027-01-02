@@ -118,6 +118,22 @@ function valueAt(keys, time, loops) {
 	});
 }
 
+/** How a weapon is held and its cuts, as the kit made them: bones by name, all places in pixels before the eye. */
+function readStance(data, bones) {
+	try {
+		const stance = JSON.parse(JSON.parse(data.weapon_kit).stance);
+		const number = (name) => (typeof name === 'string' ? bones.findIndex((bone) => bone.name === name) : name);
+		for (const clip of Object.values(stance.eyes)) {
+			clip.still = clip.still.map(number);
+			for (const one of [...clip.tracks, ...clip.frames]) one.bone = number(one.bone);
+			if (clip.still.includes(-1) || clip.tracks.some(({ bone }) => bone < 0)) return null;
+		}
+		return stance.eyes.hold_sheathed && stance.blade === -1 ? stance : null;
+	} catch {
+		return null;
+	}
+}
+
 /** claw_left_2 -> Claw left */
 function plain(name) {
 	const words = String(name).replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_\-.\s]+/g, ' ').replace(/( ?\d+)+$/, '').trim().toLowerCase() || String(name);
@@ -146,6 +162,7 @@ export class Model {
 		this.cubes = cubes.length;
 		this.#readCubes(cubes.filter((cube) => cube.visibility !== false && cube.export !== false), format);
 		this.#readClips(data);
+		this.stance = readStance(data, this.bones);
 		this.#findParts(plain(data.name || 'Model'));
 		this.#measure();
 		this.holders = 0;
@@ -332,30 +349,38 @@ export class Model {
 		for (const ring of this.rings) this.radius = Math.max(this.radius, Math.hypot(...ring));
 	}
 
-	/** Moves the corners to where they are at a time of a clip, or at rest. */
-	pose(clip = null, at = 0) {
-		const key = clip ? `${clip.uuid} ${at}` : 'rest';
-		if (this.posed === key) return;
+	/**
+	 * Moves the corners to where they are at a time of a clip, or at rest.
+	 * @param {{ root: THREE.Matrix4, bones: (moved: { turn: number[], place: number[], size: number[] }[]) => void } | null} [held] in somebody's hand: where all of it is, and what may still change the bones
+	 */
+	pose(clip = null, at = 0, held = null) {
+		const key = held ? '' : clip ? `${clip.uuid} ${at}` : 'rest';
+		if (this.posed === key && key) return;
 		this.posed = key;
 		const moves = clip && this.moves.get(clip.uuid);
 		const [place, turn, scale, angles] = [new THREE.Vector3(), new THREE.Quaternion(), new THREE.Vector3(), new THREE.Euler()];
+		const all = this.bones.map((bone, i) => {
+			const move = moves?.[i];
+			const value = (which, still) => (move?.[which] && valueAt(move[which], at, clip.loop === 'loop')) ?? still;
+			return { turn: value('rotation', [0, 0, 0]), place: value('position', [0, 0, 0]), size: value('scale', [1, 1, 1]) };
+		});
+		held?.bones(all);
 		this.bones.forEach((bone, i) => {
 			place.copy(bone.place);
 			angles.copy(bone.turn);
 			scale.copy(ONE);
-			const move = moves?.[i];
-			const value = (which) => move?.[which] && valueAt(move[which], at, clip.loop === 'loop');
-			const [turned, moved, grown] = [value('rotation'), value('position'), value('scale')];
-			if (turned) angles.set(angles.x + radians(turned[0]), angles.y + radians(turned[1]), angles.z + radians(turned[2]), 'ZYX');
-			if (moved) place.add(scale.set(...moved)) && scale.copy(ONE);
-			if (grown) scale.set(...grown.map((size) => size || 0.00001));
+			const { turn: turned, place: moved, size: grown } = all[i];
+			angles.set(angles.x + radians(turned[0]), angles.y + radians(turned[1]), angles.z + radians(turned[2]), 'ZYX');
+			place.add(scale.set(...moved));
+			scale.set(...grown.map((size) => size || 0.00001));
 			bone.world.compose(place, turn.setFromEuler(angles), scale);
 			if (bone.parent >= 0) bone.world.premultiply(this.bones[bone.parent].world);
+			else if (held) bone.world.premultiply(held.root);
 		});
 		const { local, normals, faceBones } = this;
 		const { position, normal } = this.geometry.attributes;
 		const [places, ways] = [position.array, normal.array];
-		const still = new THREE.Matrix4();
+		const still = held?.root ?? new THREE.Matrix4();
 		for (let face = 0; face < faceBones.length; face++) {
 			const m = (this.bones[faceBones[face]]?.world ?? still).elements;
 			for (let i = face * 12; i < face * 12 + 12; i += 3) {
@@ -645,7 +670,10 @@ function start() {
 		mesh.frustumCulled = false;
 		scene.add(mesh);
 	}
-	studio = { canvas, renderer, sheet, uniforms, looks, scene, body, mist, around, camera: new THREE.Camera(), wide: 0, tall: 0 };
+	const arms = new THREE.Group();
+	arms.visible = false;
+	scene.add(arms);
+	studio = { arms, canvas, renderer, sheet, uniforms, looks, scene, body, mist, around, camera: new THREE.Camera(), wide: 0, tall: 0 };
 	// One material for all textures: they are changed between the groups of a geometry.
 	body.onBeforeRender = mist.onBeforeRender = (_, __, ___, ____, look, { materialIndex }) => {
 		const { map, glow, mode, frames, front } = studio.textures[materialIndex];
@@ -677,6 +705,29 @@ function room(width, height) {
 	renderer.setViewport(0, 0, width, height);
 	sheet.viewport.set(0, 0, width, height);
 	renderer.setClearColor(CLEAR, 0);
+}
+/** As the game shows what is in the hand: the eye at nought, 70 degrees high. `arms`: what else is there to see. */
+export function paintHeld(context, model, arms, width, height, at) {
+	room(width, height);
+	const { camera, uniforms, looks } = studio;
+	studio.textures = model.textures;
+	studio.frames = model.textures.map((texture) => frameAt(texture, at));
+	camera.position.set(0, 0, 0);
+	camera.quaternion.identity();
+	camera.updateMatrixWorld();
+	const top = 0.8 * Math.tan(radians(35)), side = (top * width) / height;
+	camera.projectionMatrix.makePerspective(-side, side, top, -top, 0.8, 400);
+	camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
+	uniforms.lit.value = 0;
+	uniforms.cut.value = true;
+	uniforms.sharp.value = !model.misty;
+	studio.arms.add(arms);
+	studio.arms.visible = true;
+	pass(model, looks.paint, null, model.misty);
+	studio.arms.visible = false;
+	studio.arms.remove(arms);
+	context.clearRect(0, 0, width, height);
+	copy(context, width, height);
 }
 const copy = (context, width, height, x = 0) => context.drawImage(studio.canvas, 0, studio.tall - height, width, height, x, 0, width, height);
 
